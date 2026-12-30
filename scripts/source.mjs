@@ -20,7 +20,7 @@ const required = [
   'deploy/example.env',
   'native/InputBridge.cs',
   'public/assets/stream-audio.js',
-  'ios/ios-preview.yml.example',
+  '.github/workflows/ios-preview.yml',
   'tests/turn-fixture/main.go',
   'tests/turn-fixture/go.mod',
   'tests/turn-fixture/go.sum',

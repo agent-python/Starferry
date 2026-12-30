@@ -1,0 +1,56 @@
+name: Starferry iOS preview
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+        type: string
+  release:
+    types: [published]
+permissions:
+  contents: read
+env:
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+concurrency: ios-${{ inputs.tag || github.event.release.tag_name }}
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Check release version
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Build unsigned IPA and SideStore feed
+        run: |
+          set -euo pipefail
+          plutil -replace CFBundleShortVersionString -string "${TAG#v}" ios/Info.plist
+          python3 -B ios/check_feed.py
+          bash ios/build.sh
+          python3 -B ios/feed.py "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
+          cd build/ios
+          shasum -a 256 Starferry-unsigned.ipa Icon.png source.json > SHA256SUMS-ios.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Starferry-iOS-unsigned
+          path: build/ios/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Starferry-iOS-unsigned
+      - name: Attach verified files to existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS-ios.txt
+          gh release upload "$TAG" Starferry-unsigned.ipa Icon.png source.json SHA256SUMS-ios.txt -R "$GITHUB_REPOSITORY"

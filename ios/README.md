@@ -4,7 +4,7 @@
 
 ## 获取 IPA
 
-- Windows 用户可以在自己的仓库里将 ios/ios-preview.yml.example 复制为 .github/workflows/ios-preview.yml，再使用有工作流写入权限的账号提交。推送后在 Actions 中运行 Starferry iOS preview，下载 Starferry-iOS-unsigned 并解压。使用 macOS runner 前确认账户额度。工作流无需 Apple 账号、证书或服务器密钥。
+- 下载对应 GitHub Release 中的 Starferry-unsigned.ipa。发布 vX.Y.Z 时 Actions 自动构建，也可以在默认分支手动运行 Starferry iOS preview，输入已有 Release 标签。工作流按标签检出源码、设置版本号并附加 IPA、软件源、图标和校验清单，不覆盖同名文件。
 - Mac 用户安装完整 Xcode 和 iPhoneOS SDK，在仓库根目录运行 bash ios/build.sh。脚本先运行邀请解析测试，再编译 arm64 并生成 build/ios/Starferry-unsigned.ipa。
 - 这是个人设备测试用的未签名包，需要下一步签名。不要将账号密码或邀请提交到仓库。
 
@@ -31,7 +31,7 @@
 
 ## 可选的软件源与到期检查
 
-手动运行 GitHub Actions 时，可把 feed_url 填成计划托管安装包的 HTTPS 目录，例如 https://download.example.org/ios/ 。本地 Mac 构建后也可运行 `python3 ios/feed.py https://download.example.org/ios/`。使用实际域名，不要填账号、邀请或密钥。
+GitHub Release 附件 source.json 的下载地址可用作该版本的软件源。它固定到该版本，升级时需更换软件源。本地 Mac 也可运行 `python3 ios/feed.py https://download.example.org/ios/` 生成自托管软件源。
 
 解压构建产物，把 Starferry-unsigned.ipa、Icon.png、source.json 放在同一个 HTTPS 目录。工作流不会自动上传到服务器。用 AltStore Classic 或 SideStore 的 Sources 添加该目录下的 source.json 地址，检查版本、下载和权限。Sideloadly 直接使用 IPA。发布新版前递增 Info.plist 的版本号和构建号。生成器只保留当前版本。软件源用于发现和下载版本，续签由安装工具独立完成。
 
