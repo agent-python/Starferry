@@ -41,8 +41,10 @@ jobs:
       - run: npm ci
       - run: npx --no-install install-electron
       - run: npm run typecheck
+      - run: node scripts/build.mjs --production
       - run: npm test
-      - run: npm run package
+      - run: npm run build:network
+      - run: node scripts/package.mjs
       - run: npx --no-install playwright install chromium --only-shell
       - run: npm run verify
       - run: node scripts/windows-installer.mjs
