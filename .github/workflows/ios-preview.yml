@@ -15,7 +15,7 @@ env:
 concurrency: ios-${{ inputs.tag || github.event.release.tag_name }}
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - name: Check release version
