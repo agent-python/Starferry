@@ -1,5 +1,9 @@
 # 星渡远程 · Starferry
 
+[Code signing policy](SIGNING.md) · [隐私政策 / Privacy policy](PRIVACY.md) · [Windows 自动构建](https://github.com/agent-python/Starferry/actions/workflows/windows.yml)
+
+Windows v1.5.0 未签名。拟向 SignPath Foundation 申请 MSI 安装包签名，获批并完成校验前请勿将任何下载视为已签名。
+
 供双方明确授权的桌面访问、游戏串流和文件协作使用。Windows x64 客户端可以发起或接受连接。现代浏览器可以发起连接，部署自管服务后还可作为临时共享端。
 
 [图文手册](docs/使用手册.md) · [安卓手机和电视](docs/安卓主控.md) · [Mac 与 Linux](docs/其他桌面平台.md) · [轻协助](docs/轻协助.md) · [功能与限制](docs/功能与限制.md) · [跨网部署](docs/自托管.md) · [验证与迭代](docs/迭代记录.md) · [开发路线](docs/PLAN.md)

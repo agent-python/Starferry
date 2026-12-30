@@ -197,6 +197,10 @@ for (const [k, v] of Object.entries(fuseConfig))
 writeFileSync(join(output, 'THIRD_PARTY_NOTICES.txt'), notices())
 buildManual()
 for (const [from, to] of [
+  ...['LICENSE', 'PRIVACY.md', 'SIGNING.md'].map((name) => [
+    name,
+    name === 'LICENSE' ? 'Starferry-LICENSE.txt' : name,
+  ]),
   ['docs/快速开始.md', '快速开始.txt'],
   [join(release, handbook), handbook],
   ['docs/功能与限制.md', '功能与限制.md'],

@@ -1,0 +1,107 @@
+name: Windows desktop and installer
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Request manual SignPath approval for this release tag
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      artifact: ${{ steps.msi.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22.16.0'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '8.0.x'
+      - name: Check tag and prepare tools
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") { throw 'Version mismatch' }
+          "DIST=release-$version" >> $env:GITHUB_ENV
+          dotnet tool install --global wix --version 4.0.6
+      - run: npm ci
+      - run: npx --no-install install-electron
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run package
+      - run: npx --no-install playwright install chromium --only-shell
+      - run: npm run verify
+      - run: node scripts/windows-installer.mjs
+        env:
+          DOTNET_ROLL_FORWARD: Major
+      - name: Record candidate digests
+        run: |
+          Get-FileHash "$env:DIST/*.msi","$env:DIST/Starferry-Windows-*.zip" | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-unsigned
+          path: |
+            release-*/Starferry-Windows-*.zip
+            release-*/Starferry-Source-*.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+      - id: msi
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installer-unsigned
+          path: ${{ env.DIST }}/*.msi
+          if-no-files-found: error
+          retention-days: 7
+  sign:
+    needs: build
+    if: inputs.sign && github.ref_type == 'tag' && github.repository == 'agent-python/Starferry'
+    runs-on: windows-2025
+    environment: signpath
+    timeout-minutes: 70
+    steps:
+      - name: Check Foundation configuration
+        env:
+          ENABLED: ${{ vars.SIGNPATH_ENABLED }}
+          THUMBPRINT: ${{ vars.SIGNPATH_THUMBPRINT }}
+        run: |
+          if ($env:ENABLED -ne 'true' -or $env:THUMBPRINT -notmatch '^[0-9a-f]{40}$') { throw 'Configure approved signing identity first' }
+      - uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - name: Verify timestamp and publisher
+        env:
+          EXPECTED: ${{ vars.SIGNPATH_THUMBPRINT }}
+        run: |
+          $files = @(Get-ChildItem signed -File -Recurse)
+          if ($files.Count -ne 1 -or $files[0].Name -cne "Starferry-$($env:GITHUB_REF_NAME.Substring(1))-x64.msi") { throw 'Unexpected artifact' }
+          $sig = Get-AuthenticodeSignature $files[0].FullName
+          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Thumbprint -ne $env:EXPECTED) { throw 'Signature check failed' }
+          "$((Get-FileHash $files[0].FullName).Hash)  $($files[0].Name)" | Set-Content signed/SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-msi
+          path: signed/
+          if-no-files-found: error

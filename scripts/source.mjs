@@ -6,6 +6,9 @@ import { zipSync } from 'fflate'
 // installed dependencies, release folders, test output or runtime configuration.
 const required = [
   'LICENSE',
+  'PRIVACY.md',
+  'SIGNING.md',
+  '.github/workflows/windows.yml',
   '.gitignore',
   '.prettierrc.json',
   'README.md',
