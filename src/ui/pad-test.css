@@ -1,0 +1,171 @@
+.pad-tester {
+  gap: 14px;
+}
+.pad-tester select {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pad-test-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.pad-test-state span {
+  color: var(--green);
+  font-size: 12px;
+}
+.pad-gauges {
+  display: flex;
+  align-items: center;
+  background: var(--inset);
+  padding: 13px 0;
+  border-radius: 14px;
+}
+.pad-gauge {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.pad-gauge span {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.test-circle {
+  position: relative;
+  aspect-ratio: 1;
+  width: clamp(80px, 14dvh, 125px);
+  border-radius: 100%;
+  border: 1px solid var(--line2);
+  background: var(--card);
+}
+.test-circle:after,
+.test-circle:before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  background: var(--line);
+  width: 100%;
+  height: 1px;
+}
+.test-circle:before {
+  transform: rotate(90deg);
+}
+.test-circle i,
+.deadzone {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+.deadzone {
+  border: 1px dashed var(--blue);
+  background: var(--wash);
+}
+.test-circle i {
+  width: 11px;
+  height: 11px;
+  background: var(--blue);
+  box-shadow: 0 0 0 4px #5583ff33;
+  z-index: 1;
+}
+.test-circle i.moving {
+  width: 14px;
+  height: 14px;
+  background: #0fa37a;
+  box-shadow: 0 0 0 4px #11bf8855;
+}
+.test-buttons {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+.test-buttons > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 2px;
+  gap: 2px;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: center;
+}
+.test-buttons > div.on {
+  color: white;
+  border-color: #3259ed;
+  background: #3259ed;
+}
+.test-buttons small {
+  font-size: 10px;
+  opacity: 0.78;
+}
+.pad-measure {
+  display: grid;
+  gap: 10px;
+}
+.empty-pad {
+  background: var(--inset);
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  align-items: center;
+  gap: 13px;
+  padding: 25px 19px;
+}
+.empty-pad svg {
+  color: var(--blue);
+}
+.pad-tester .actions {
+  position: sticky;
+  bottom: 0;
+  padding: 7px 0;
+  z-index: 3;
+  background: var(--card);
+}
+@media (max-width: 460px) {
+  .panel-scroll .pad-tester,
+  .pad-tester {
+    gap: 12px;
+  }
+  .test-buttons {
+    gap: 4px;
+  }
+  .test-buttons > div {
+    padding: 4px 1px;
+    font-size: 10px;
+  }
+  .pad-test-state {
+    font-size: 12px;
+  }
+  .pad-gauges {
+    padding: 10px 0;
+  }
+  .test-circle {
+    width: clamp(65px, 11dvh, 95px);
+  }
+  .pad-gauge span {
+    font-size: 10px;
+  }
+  .pad-tester .actions {
+    position: static;
+    margin: 0;
+    padding: 1px 0;
+  }
+}
+@media (max-width: 335px) {
+  .test-buttons {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}

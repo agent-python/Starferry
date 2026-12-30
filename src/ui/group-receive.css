@@ -1,0 +1,64 @@
+.receive-list {
+  display: grid;
+  max-height: min(34dvh, 340px);
+  overflow: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  overscroll-behavior: contain;
+}
+.receive-list label {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  cursor: pointer;
+  gap: 12px;
+  padding: 12px;
+}
+.receive-list label + label {
+  border-top: 1px solid var(--line);
+}
+.receive-list label:has(:checked) {
+  background: var(--wash);
+}
+.receive-list label:has(:disabled) {
+  cursor: default;
+}
+.receive-list label input[type='checkbox'] {
+  margin-block: 3px 0;
+  min-height: 0;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--blue);
+}
+.receive-list span {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.receive-list b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.receive-list small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.receive-list small:not(.danger-text) {
+  color: var(--muted);
+}
+.group-receive .actions,
+.group-receive .list-title {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.group-receive .field {
+  padding-block: 4px;
+}
+.transfer-card .location {
+  overflow-wrap: anywhere;
+  user-select: text;
+  line-height: 1.55;
+}

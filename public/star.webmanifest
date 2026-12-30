@@ -1,0 +1,31 @@
+{
+  "id": "./",
+  "name": "星渡远程",
+  "short_name": "星渡",
+  "lang": "zh-CN",
+  "description": "经对方确认后连接电脑，进行远程协作、游戏串流和文件传输。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f7fc",
+  "theme_color": "#3c61ee",
+  "icons": [
+    {
+      "src": "star-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "star-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "star.svg",
+      "type": "image/svg+xml",
+      "sizes": "any"
+    }
+  ]
+}

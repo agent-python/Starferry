@@ -1,0 +1,24 @@
+.companion {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.companion h3:not(:first-child) {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.companion input {
+  max-width: 100%;
+  min-width: 0;
+}
+.companion [role='alert'] {
+  color: var(--danger, #b43d32);
+}
+.companion [role='status'],
+.companion [role='alert'] {
+  position: sticky;
+  bottom: 0;
+  padding: 10px;
+  background: var(--card, #fff);
+  border-radius: 8px;
+}

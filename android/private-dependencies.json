@@ -1,0 +1,17 @@
+[
+  {
+    "name": "tsnet.aar",
+    "url": "https://repo.maven.apache.org/maven2/com/klethron/tsnet/0.18.0/tsnet-0.18.0.aar",
+    "sha256": "39ed08bd0d6cb74ef620c92c0d32a39f3ac543eb0e8bcee3518650388e777df1"
+  },
+  {
+    "name": "jspecify.jar",
+    "url": "https://repo.maven.apache.org/maven2/org/jspecify/jspecify/1.0.1/jspecify-1.0.1.jar",
+    "sha256": "070d75f261fe4c5b8202508366715f7f2d4660f88c8ef7e6d3575e48c9683b66"
+  },
+  {
+    "name": "tsnet-license.txt",
+    "url": "https://raw.githubusercontent.com/klethron-app/klethron-tsnet/v0.18.0/LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  }
+]

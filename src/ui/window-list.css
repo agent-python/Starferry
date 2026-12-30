@@ -1,0 +1,107 @@
+.modal:has(.share-windows) .stack {
+  gap: 11px;
+}
+.share-windows {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.share-windows small {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.share-windows .icon-btn {
+  width: 27px;
+  height: 27px;
+  color: var(--blue);
+}
+.share-windows .input-combo {
+  padding: 0 12px;
+  gap: 8px;
+  color: var(--muted);
+}
+.share-windows input[type='search'] {
+  height: 33px;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+.window-options {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 4px;
+  overflow: auto;
+  max-height: clamp(92px, 18vh, 169px);
+  overscroll-behavior: contain;
+}
+.app-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 9px;
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--body);
+  font-size: 13px;
+}
+.app-choice > span {
+  flex: 1;
+}
+.app-choice > span,
+.window-tags span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-choice svg {
+  color: var(--muted);
+}
+.app-choice input {
+  margin: 0;
+}
+.app-choice:hover {
+  background: var(--inset);
+}
+.app-choice.chosen,
+.window-tags button {
+  color: var(--blue);
+  background: var(--wash);
+}
+.app-choice:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.app-choice.chosen svg {
+  color: inherit;
+}
+.window-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.window-tags button {
+  min-width: 0;
+  max-width: calc(50% - 4px);
+  border-radius: 8px;
+  font-size: 12px;
+  gap: 6px;
+  padding: 5px 8px;
+}
+.window-tags svg {
+  flex-shrink: 0;
+}
+.window-tags button:hover {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.modal:has(.share-windows) .actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--card);
+  padding: 9px 0;
+  box-shadow: 0 -6px 10px var(--card);
+}
+.modal:has(.share-windows) .modal-content {
+  padding-bottom: 12px;
+}

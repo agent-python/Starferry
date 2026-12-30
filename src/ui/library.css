@@ -1,0 +1,213 @@
+.game-tools .manage-layouts {
+  font-size: 13px;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: var(--inset);
+  color: var(--body);
+}
+.manage-layouts svg {
+  color: var(--blue);
+}
+.manage-layouts small {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.library p {
+  font-size: 13px;
+}
+.library .input-combo > svg {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.library-list {
+  max-height: min(40dvh, 312px);
+  display: grid;
+  gap: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.library-list > .note {
+  padding: 20px 0;
+}
+.layout-row,
+.layout-option {
+  background: var(--inset);
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  min-width: 0;
+}
+.layout-option > .icon-btn {
+  margin-right: 6px;
+}
+.layout-row {
+  gap: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  flex: 1;
+  min-height: 47px;
+  padding: 9px 12px;
+  color: var(--ink);
+}
+.layout-row > svg {
+  color: var(--blue);
+}
+.layout-row:hover {
+  background: var(--wash);
+}
+.layout-row > span,
+.layout-title strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.layout-title {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.layout-title small,
+.layout-row small {
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.library-actions button {
+  flex: 1;
+}
+.layout-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.layout-detail > details {
+  font-size: 13px;
+}
+.layout-detail > details > p {
+  margin-top: 10px;
+}
+.mini-pad {
+  position: relative;
+  width: 100%;
+  height: clamp(130px, 27dvh, 225px);
+  border-radius: 13px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 80% -10%, #3267af99, transparent 55%),
+    linear-gradient(140deg, #254276, #11192d 85%);
+}
+.mini-pad:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(#ace0ff0d 1px, transparent 1px),
+    linear-gradient(90deg, #ace0ff0d 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.mini-pad i {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  color: white;
+  font-style: normal;
+  font-size: 11px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #c0d8ffbf;
+  background: #233f6e8c;
+}
+.mini-pad .mini-stick {
+  width: 53px;
+  height: 53px;
+  box-shadow: 0 0 0 6px #b7d1ff29;
+  color: #cee6ff;
+}
+.map-list {
+  font-size: 13px;
+  display: grid;
+  max-height: 29dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.map-list > div {
+  padding: 7px 11px;
+  display: grid;
+  grid-template-columns: 22px minmax(48px, 1fr) minmax(95px, 2fr);
+  gap: 8px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.map-list > div + div {
+  border-top: 1px solid var(--line);
+}
+.map-list > div > b {
+  background: var(--wash);
+  color: var(--blue);
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+}
+.map-list > div > span:last-child {
+  text-align: right;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.map-list > div > span > small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.physical-map {
+  margin-top: 9px;
+}
+.physical-map > div {
+  grid-template-columns: 1fr 1fr;
+}
+.library .actions {
+  position: sticky;
+  bottom: -1px;
+  padding: 7px 0;
+  background: var(--card);
+  z-index: 3;
+}
+@media (max-width: 390px) {
+  .layout-row {
+    font-size: 13px;
+  }
+  .library-actions button {
+    padding: 7px 9px !important;
+    font-size: 12px !important;
+  }
+  .map-list > div {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+  .mini-pad i {
+    height: 20px;
+    width: 20px;
+  }
+  .mini-pad .mini-stick {
+    width: 41px;
+    height: 41px;
+    font-size: 10px;
+  }
+  .game-tools .manage-layouts small {
+    font-size: 11px;
+  }
+}

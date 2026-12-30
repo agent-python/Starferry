@@ -1,0 +1,114 @@
+.cell-guide {
+  background: var(--wash);
+  color: var(--body);
+  font-size: 13px;
+  padding: 2px 14px;
+  border-radius: 13px;
+}
+.cell-guide summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--blue);
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 46px;
+  list-style: none;
+}
+.cell-guide summary::-webkit-details-marker {
+  display: none;
+}
+.cell-guide summary svg:last-child {
+  margin-left: auto;
+}
+.cell-guide[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.cell-guide ol {
+  margin: 2px 0 8px;
+  padding-left: 21px;
+  line-height: 1.7;
+}
+.cell-guide li {
+  margin-bottom: 4px;
+}
+.cell-guide p,
+.phone-path p {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--body);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.path-actions,
+.probe-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+  justify-content: space-between;
+}
+.path-actions .text-btn,
+.probe-line .text-btn {
+  font-size: 13px;
+  min-height: 40px;
+  gap: 5px;
+  white-space: normal;
+}
+.phone-path {
+  border-block: 1px solid var(--line);
+  padding: 4px 0;
+  display: grid;
+  min-width: 0;
+}
+.probe-line span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--body);
+  min-width: 0;
+  flex: 1 1 126px;
+}
+.phone-path p {
+  margin-bottom: 6px;
+}
+.phone-path svg {
+  flex: none;
+}
+.phone-path .probe-ok,
+.phone-path .probe-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--green);
+}
+.phone-path .probe-issue {
+  color: var(--red);
+}
+.phone-path .probe-proof {
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--wash);
+}
+.path-start {
+  min-width: 0;
+}
+.path-start .secondary {
+  width: 100%;
+  min-height: 42px;
+  font-size: 13px;
+  white-space: normal;
+}
+.path-start summary {
+  font-size: 12px;
+  color: var(--blue);
+  cursor: pointer;
+  line-height: 38px;
+}
+#private-phone {
+  scroll-margin-top: 12px;
+}
+.phone-path p svg {
+  margin-top: 2px;
+}

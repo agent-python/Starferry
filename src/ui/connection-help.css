@@ -1,0 +1,47 @@
+.connection-help {
+  width: 100%;
+  background: var(--wash);
+  border-radius: 14px;
+  color: var(--body);
+  font-size: 13px;
+  padding: 8px 16px 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.connection-help > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--blue);
+  font-size: 14px;
+}
+.connection-help > div > svg {
+  flex-shrink: 0;
+}
+.connection-help button.text-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  min-width: 40px;
+  min-height: 40px;
+  justify-content: center;
+}
+.connection-help ol {
+  padding: 0 0 0 21px;
+  margin: 0;
+}
+.connection-help li + li {
+  margin-top: 4px;
+}
+.web-frame > .connection-help,
+.home > .connection-help {
+  margin-bottom: 15px;
+}
+@media (max-width: 450px) {
+  .connection-help {
+    font-size: 12px;
+    padding: 6px 12px 12px;
+  }
+  .connection-help > div {
+    font-size: 13px;
+  }
+}

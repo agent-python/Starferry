@@ -1,0 +1,42 @@
+.profile-editor {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 15px;
+  border-radius: 14px;
+  gap: 12px;
+}
+.profile-summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  color: var(--blue);
+  gap: 9px;
+  padding: 11px;
+  background: var(--wash);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.profile-summary svg {
+  flex: none;
+}
+.profile-editor details > .stack {
+  margin-top: 16px;
+}
+.profile-editor .quality-form {
+  gap: 15px;
+}
+.profile-editor .presets button {
+  padding: 0 5px;
+}
+.profile-editor .segments button {
+  padding: 0 5px;
+}
+.profile-editor .field select {
+  max-width: 140px;
+}
+.device-quality {
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}

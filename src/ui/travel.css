@@ -1,0 +1,125 @@
+.travel-title,
+.travel-owner,
+.travel-time,
+.travel-entry small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.travel-title,
+.travel-time {
+  color: var(--blue);
+}
+.travel-entry,
+.travel-owner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.travel-entry {
+  flex-wrap: wrap;
+}
+.travel-entry > div:first-child,
+.travel-owner > div {
+  min-width: 0;
+  flex: 1;
+}
+.travel-entry strong,
+.travel-owner strong {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.travel-entry small,
+.travel-owner small {
+  display: flex;
+  font-size: 12px;
+  color: var(--body);
+  margin-top: 4px;
+}
+.travel-entry small svg {
+  flex: none;
+}
+.travel-list.card {
+  width: 100%;
+  max-width: 100%;
+  padding: 16px 18px;
+  margin: 0 0 14px;
+  gap: 12px;
+}
+.travel-entry .primary {
+  min-height: 36px;
+  padding: 8px 12px;
+}
+.travel-forget {
+  flex-basis: 100%;
+  background: var(--wash);
+  padding: 10px 14px;
+  border-radius: 10px;
+}
+.travel-list p,
+.travel-standby p {
+  margin: 0;
+}
+.travel-owner {
+  margin: 19px 0 13px;
+  gap: 12px;
+}
+.travel-owner > span {
+  background: var(--wash);
+  color: var(--blue);
+  padding: 10px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+}
+.travel-time {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+.travel-standby .secondary {
+  margin-top: 18px;
+}
+.travel-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #5892f763;
+  background: #367dec30;
+  color: #bfdaff;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+.travel-consent {
+  background: var(--wash);
+  border-radius: 11px;
+  padding: 10px 13px;
+}
+.travel-consent .note {
+  margin: 5px 0 0;
+}
+.travel-power-choice {
+  margin: 6px 0;
+  font-size: 12px;
+}
+.travel-standby .travel-power-status {
+  color: var(--text);
+  font-weight: 600;
+}
+.travel-consent select {
+  max-width: 55%;
+}
+@media (max-width: 630px) {
+  .travel-banner {
+    display: none;
+  }
+  .travel-entry .primary {
+    font-size: 13px;
+  }
+}

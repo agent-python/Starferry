@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>星渡远程 · 分窗观看</title>
+  <link rel="icon" href="./star.svg">
+  <style>
+    *{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#070c16;color:#eff4ff;font:13px "Segoe UI Variable","Microsoft YaHei UI",sans-serif;user-select:none}
+    body{display:flex;flex-direction:column}header{display:flex;align-items:center;gap:12px;padding:8px 13px;height:48px;background:#151e32;flex-shrink:0}
+    header img{width:25px;height:25px}strong{flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+    small{font-size:12px;color:#97a9c7;display:flex;gap:6px;align-items:center}small:before{content:'';display:block;width:7px;height:7px;background:#e1b762;border-radius:50%}
+    body.live small:before{background:#46d9aa}button{font:inherit;font-size:12px;color:#eff4ff;border:1px solid #ffffff08;background:#ffffff12;border-radius:8px;cursor:pointer;padding:6px 12px;flex-shrink:0}
+    button:hover{background:#345ff3}button:focus-visible{outline:2px solid #91afff}main{display:grid;place-items:center;position:relative;flex:1;min-height:0}
+    canvas{width:100%;height:100%;position:absolute;inset:0;object-fit:contain}p{position:relative;margin:0;color:#a9bce0;text-align:center;padding:6px 18px}
+    :fullscreen header{position:absolute;opacity:0;z-index:1;top:0;left:0;right:0;transition:opacity .2s}
+    :fullscreen header:hover,:fullscreen header:focus-within{opacity:1}
+    @media(max-width:430px){header{gap:7px;padding:8px}small{font-size:0;gap:0}button{padding:6px 9px}}
+  </style>
+  <script defer src="./screen.js"></script>
+</head>
+<body>
+  <header><img src="./star.svg" alt=""><strong>星渡远程</strong><small>仅观看</small><button id="full">全屏</button><button id="close">关闭</button></header>
+  <main><canvas width="1" height="1" aria-label="独立显示器预览"></canvas><p role="status">正在连接主窗口…</p></main>
+</body>
+</html>

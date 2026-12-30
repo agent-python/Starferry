@@ -1,0 +1,52 @@
+[
+  {
+    "name": "json-test.jar",
+    "url": "https://repo.maven.apache.org/maven2/org/json/json/20261213/json-20261213.jar",
+    "sha256": "a7c05b8479650a14f0cd84efc117682b942d911306960c078f4c4d2cfec31a5c"
+  },
+  {
+    "name": "aapt2.jar",
+    "url": "https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/9.5.3-16666295/aapt2-9.5.3-16666295-windows.jar",
+    "sha256": "0cca28660dd8f8ac75c28023c14e929392e6d094ddac1564945d6ceca8fc6df8"
+  },
+  {
+    "name": "apksig.jar",
+    "url": "https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/9.5.3/apksig-9.5.3.jar",
+    "sha256": "7ae2e5980c77d853e3513074ee7c822bbdcdcde1668889d17faa7fe8bc8aa821"
+  },
+  {
+    "name": "r8.jar",
+    "url": "https://dl.google.com/dl/android/maven2/com/android/tools/r8/9.6.3/r8-9.6.3.jar",
+    "sha256": "1b6a1ae2e088c7821256c71e1e5df7b0d0b1e4ed397bede779bfe116754895ac"
+  },
+  {
+    "name": "websocket.jar",
+    "url": "https://repo.maven.apache.org/maven2/org/java-websocket/Java-WebSocket/1.6.1/Java-WebSocket-1.6.1.jar",
+    "sha256": "4ad9ff6bb4d6910488a71b08d2a02545852ac327c37a38844f525f9e0332b6d5"
+  },
+  {
+    "name": "slf4j-api.jar",
+    "url": "https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/2.0.20/slf4j-api-2.0.20.jar",
+    "sha256": "7e1446499b359675d8aabe6af2de86b85e72ae8a2a932c0b40d0e5ba57097439"
+  },
+  {
+    "name": "slf4j-nop.jar",
+    "url": "https://repo.maven.apache.org/maven2/org/slf4j/slf4j-nop/2.0.20/slf4j-nop-2.0.20.jar",
+    "sha256": "6522080396fb339e99bae40d329a06d18d3190dc864020ac4ca943519d0fd85b"
+  },
+  {
+    "name": "ws-src.jar",
+    "url": "https://repo.maven.apache.org/maven2/org/java-websocket/Java-WebSocket/1.6.1/Java-WebSocket-1.6.1-sources.jar",
+    "sha256": "23b3a1987a550bef10e82d05b9589911863d88dd98d71fbb6cd6ac371d65e1e5"
+  },
+  {
+    "name": "android-36.jar",
+    "url": "https://android.googlesource.com/platform/prebuilts/sdk/+/refs/heads/android16-release/36/public/android.jar?format=TEXT",
+    "sha256": "738e68485655e955b2703adfdd838f27b62a2f5fc4f95b2ad1be82ca3d7a9f46"
+  },
+  {
+    "name": "jdk21.zip",
+    "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+    "sha256": "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2"
+  }
+]

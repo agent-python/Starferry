@@ -1,0 +1,138 @@
+.fine-pointer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  font-size: 13px;
+  user-select: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.fine-surface {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: crosshair;
+}
+.fine-glass {
+  z-index: 1;
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: 18px;
+  border: 2px solid #fff;
+  box-shadow:
+    0 6px 22px #09122577,
+    0 0 0 1px #14274499;
+  background: #172035;
+}
+.fine-glass canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.fine-target {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  background: transparent;
+  border: 2px solid #55ffdf;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1.5px #071633,
+    inset 0 0 0 1px #071633;
+}
+.fine-target::before,
+.fine-target::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 32px;
+  height: 2px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #55ffdf 0 36%, transparent 36% 64%, #55ffdf 64%);
+  filter: drop-shadow(0 1px 1px #071633) drop-shadow(0 -1px 1px #071633);
+}
+.fine-target::after {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+.fine-glass .fine-target {
+  border: 0;
+  box-shadow: none;
+}
+.fine-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 9px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px;
+  max-width: calc(100% - 8px);
+  border-radius: 15px;
+  border: 1px solid #d3e4ff40;
+  background: #0b152af5;
+  box-shadow: 0 5px 24px #030e2b45;
+  white-space: nowrap;
+}
+.fine-controls.top {
+  bottom: auto;
+  top: 9px;
+}
+.fine-controls small {
+  pointer-events: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  background: #0b152aee;
+  color: white;
+  padding: 5px 12px;
+  border-radius: 11px;
+  font-size: 12px;
+}
+.fine-controls.top small {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+.fine-controls button {
+  min-width: 37px;
+  min-height: 38px;
+  color: white;
+  background: #ffffff13;
+  border-radius: 10px;
+  padding: 4px 10px;
+  font-size: 13px;
+  gap: 4px;
+}
+.fine-controls button:first-of-type,
+.fine-controls button[aria-pressed='true'] {
+  background: #3567f5;
+}
+.fine-controls button:active {
+  background: #2957d1;
+}
+@media (max-width: 450px) {
+  .fine-controls button {
+    padding: 3px 8px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 355px) {
+  .fine-controls button {
+    padding: 3px 6px;
+  }
+  .fine-controls button:is(:first-of-type, [aria-pressed]) svg {
+    display: none;
+  }
+}
+.keyboard-tools > .segments {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}

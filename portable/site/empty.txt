@@ -1,0 +1,1 @@
+The assist build stages only approved Web assets before Go embeds this directory.

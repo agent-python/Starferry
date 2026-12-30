@@ -1,0 +1,75 @@
+.web-inbox {
+  width: 100%;
+  min-width: 0;
+  gap: 9px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 14px;
+  color: var(--blue);
+  text-align: left;
+}
+.web-inbox:hover {
+  border-color: var(--blue);
+}
+.web-inbox > span {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+  white-space: normal;
+}
+.web-inbox b {
+  font-size: 14px;
+  color: var(--ink);
+}
+.web-inbox strong {
+  font-size: 13px;
+}
+.web-inbox small {
+  font-weight: 400;
+  line-height: 1.55;
+}
+.web-inbox svg:last-child {
+  margin-left: -6px;
+}
+.inbox-summary,
+.inbox-item {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.inbox-summary .note {
+  line-height: 1.75;
+}
+.inbox-filename {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.65;
+}
+.inbox-item {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.inbox-list {
+  gap: 12px;
+}
+.inbox-item .text-btn {
+  font-size: 12px;
+}
+.inbox-item .primary,
+.inbox-item .secondary {
+  padding: 0 12px;
+}
+@media (max-width: 400px) {
+  .web-inbox {
+    gap: 6px;
+    padding: 12px;
+  }
+  .web-inbox > svg:last-child {
+    display: none;
+  }
+  .inbox-item {
+    padding: 11px;
+  }
+}

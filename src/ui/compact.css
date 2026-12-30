@@ -1,0 +1,85 @@
+.compact-head {
+  height: 40px;
+  flex: none;
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  padding: 0 7px 0 12px;
+  background: #121b2c;
+  color: white;
+  -webkit-app-region: drag;
+}
+.compact-title {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.compact-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compact-title small {
+  color: #b1c5e2;
+  font-size: 11px;
+  flex: none;
+}
+.compact-title .status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+}
+.compact-head .icon-btn {
+  width: 27px;
+  min-width: 27px;
+  height: 27px;
+  color: #dfedff;
+}
+.compact-head .icon-btn:hover:not(:disabled) {
+  color: #fff;
+  background: #ffffff1f;
+}
+.compact-head .compact-badge {
+  color: #95beff;
+  background: #29579873;
+}
+.compact-head .compact-record {
+  background: #f348583d;
+  color: #ff98a3;
+}
+.compact-head .compact-end {
+  background: #c83c51;
+  color: white;
+  margin-left: 4px;
+}
+.compact-head .compact-end:hover:not(:disabled) {
+  background: #e33f52;
+}
+.compact-session .stage-message {
+  font-size: 12px;
+  gap: 8px;
+}
+.compact-session .stage-message p {
+  font-size: 11px;
+}
+.compact-session .stage-message > svg {
+  margin: 0;
+  height: 23px;
+}
+.compact-session .stage {
+  background: #060a12;
+}
+.compact-session .stage .video-frame {
+  cursor: default;
+}
+@media (max-width: 390px) {
+  .compact-title small {
+    display: none;
+  }
+  .compact-head {
+    gap: 1px;
+  }
+}

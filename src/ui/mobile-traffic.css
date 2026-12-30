@@ -1,0 +1,78 @@
+.mobile-traffic {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  display: grid;
+  gap: 11px;
+  padding: 14px;
+  min-width: 0;
+}
+.mobile-traffic .traffic-read {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.mobile-traffic .traffic-read span {
+  min-width: 0;
+}
+.mobile-traffic .traffic-read strong {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.3;
+  color: var(--ink, currentColor);
+  font-weight: 650;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.mobile-traffic .traffic-read span:first-child strong,
+.traffic-low {
+  color: var(--blue);
+}
+.mobile-traffic progress {
+  width: 100%;
+  height: 7px;
+  border: 0;
+  accent-color: var(--blue);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.mobile-traffic progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.mobile-traffic progress::-webkit-progress-value {
+  background: var(--blue);
+}
+.mobile-traffic label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.mobile-traffic select {
+  width: auto;
+  min-height: 36px;
+  max-width: 55%;
+  font-size: 13px;
+}
+.mobile-traffic p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.mobile-traffic .secondary {
+  width: 100%;
+  white-space: normal;
+  min-height: 40px;
+  height: auto;
+  font-size: 13px;
+}
+.traffic-low {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+}

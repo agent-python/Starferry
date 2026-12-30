@@ -1,0 +1,34 @@
+.wake-panel {
+  border: 1px solid var(--line);
+  background: var(--wash);
+  border-radius: 13px;
+  padding: 14px;
+  font-size: 13px;
+}
+.wake-panel.stack,
+.wake-panel .stack {
+  gap: 12px;
+}
+.wake-panel summary {
+  color: var(--blue);
+  font-weight: 600;
+}
+.wake-panel .inline > svg {
+  color: var(--blue);
+}
+.wake-panel small {
+  font-variant-numeric: tabular-nums;
+}
+.wake-panel .wake-name {
+  color: var(--ink);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.wake-panel select {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wake-panel[open] > .stack {
+  margin-top: 11px;
+}

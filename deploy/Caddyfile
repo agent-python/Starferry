@@ -1,0 +1,12 @@
+{
+	admin off
+}
+
+{$STAR_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:43827
+}
+
+http://:43829 {
+    reverse_proxy 127.0.0.1:43828
+}

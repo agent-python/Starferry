@@ -1,0 +1,38 @@
+name: starferry
+services:
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      STAR_DOMAIN: "${STAR_DOMAIN:?Set STAR_DOMAIN in .env}"
+    ports:
+      - "127.0.0.1:43828:43829/tcp"
+      - "80:80/tcp"
+      - "443:443/tcp"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  relay:
+    build: .
+    network_mode: service:proxy
+    depends_on:
+      - proxy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      STAR_ORIGIN: "https://${STAR_DOMAIN:?Set the public hostname}"
+      STAR_TOKEN: "${STAR_TOKEN:?Set a random STAR_TOKEN}"
+      STAR_ADMIN_TOKEN: "${STAR_ADMIN_TOKEN:-}"
+      STAR_LIMIT_HOSTS: "${STAR_LIMIT_HOSTS:-256}"
+      STAR_LIMIT_GUESTS: "${STAR_LIMIT_GUESTS:-256}"
+      STAR_LIMIT_KIB: "${STAR_LIMIT_KIB:-65536}"
+      STAR_WEB_HOST: "${STAR_WEB_HOST:-0}"
+      STAR_TURN_URLS: "${STAR_TURN_URLS:-}"
+      STAR_TURN_SECRET: "${STAR_TURN_SECRET:-}"
+
+volumes:
+  caddy-data:
+  caddy-config:

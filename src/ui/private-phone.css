@@ -1,0 +1,105 @@
+.phone-private {
+  --pn-color: var(--blue);
+  border: 1px solid color-mix(in srgb, var(--pn-color) 24%, var(--line));
+  background: linear-gradient(116deg, color-mix(in srgb, var(--pn-color) 4%, var(--card)), var(--card));
+  border-radius: 18px;
+  padding: 16px 16px 11px;
+  box-shadow: 0 5px 16px #18388406;
+  color: var(--body);
+  min-width: 0;
+}
+.phone-private[data-status='ok'] {
+  --pn-color: var(--green);
+}
+.phone-private[data-status='warn'] {
+  --pn-color: var(--red);
+}
+.pn-status {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+.pn-status > span {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  background: color-mix(in srgb, var(--pn-color) 11%, transparent);
+  border-radius: 12px;
+  color: var(--pn-color);
+}
+.pn-status strong {
+  font-size: 15px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+.pn-status p,
+.pn-options p {
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+.pn-options {
+  display: flex;
+  gap: 2px 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+.pn-options button,
+.pn-options summary {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 13px;
+}
+.pn-options .primary {
+  padding: 7px 16px;
+  border-radius: 11px;
+}
+.pn-options summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--body);
+}
+.pn-options summary::-webkit-details-marker {
+  display: none;
+}
+.pn-options details:not([open]) {
+  width: auto;
+  margin-left: auto;
+}
+.pn-options details[open] {
+  flex: 1 1 100%;
+}
+.pn-options details[open] summary svg {
+  transform: rotate(180deg);
+}
+.pn-options p {
+  margin: 0 0 7px;
+}
+@keyframes pn-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pn-spin {
+    animation: pn-rotate 1.2s linear infinite;
+  }
+}
+@media (max-width: 360px) {
+  .phone-private {
+    padding: 13px 12px 9px;
+  }
+  .pn-options {
+    column-gap: 6px;
+  }
+  .pn-options .primary {
+    padding-inline: 11px;
+  }
+}

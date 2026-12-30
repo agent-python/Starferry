@@ -1,0 +1,104 @@
+.web-host {
+  width: min(480px, 100%);
+}
+.web-host .join-hero {
+  justify-content: space-between;
+  min-height: 122px;
+}
+.web-host .host-art {
+  position: absolute;
+  right: 10%;
+  width: 18%;
+  height: auto;
+  opacity: 0.96;
+  filter: drop-shadow(0 6px 10px #152f7840);
+}
+.web-host .hint-row svg {
+  flex: none;
+}
+.web-host .join-hero p {
+  max-width: 70vw;
+}
+.web-host-share {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.web-host-share img {
+  width: 34%;
+  max-width: 138px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.web-host-share small {
+  color: var(--muted);
+  display: block;
+}
+.web-host-share strong {
+  display: block;
+  font-size: 23px;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.web-host-share strong + small {
+  margin-top: 12px;
+}
+.web-host-share .inline {
+  gap: 5px;
+}
+.web-host a {
+  text-decoration: none;
+}
+@media (max-width: 390px) {
+  .web-host-share strong {
+    font-size: 18px;
+  }
+  .web-host-share .inline {
+    gap: 0;
+  }
+  .web-host-share img {
+    max-width: 104px;
+  }
+}
+.assist-net label {
+  display: block;
+  font-weight: 550;
+  margin-bottom: 7px;
+}
+.assist-net .error {
+  margin-top: 9px;
+}
+.assist-id {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 14px;
+  background: var(--inset);
+  border-radius: 13px;
+  padding: 12px 15px;
+  color: var(--body);
+}
+.assist-id small,
+.assist-id code {
+  grid-column: 1/-1;
+}
+.assist-id code,
+.assist-id strong {
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.assist-id code {
+  font:
+    13px/1.55 Consolas,
+    monospace;
+}
+.assist-id strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.assist-net select {
+  flex: 1;
+  max-width: calc(100% - 45px);
+  text-overflow: ellipsis;
+}

@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!relay.cjs
+!THIRD_PARTY_NOTICES.txt
+!web/
+!web/**

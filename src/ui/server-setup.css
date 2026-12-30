@@ -1,0 +1,27 @@
+.server-setup input {
+  width: 100%;
+  margin-top: 8px;
+}
+.server-setup .field {
+  padding: 4px 0;
+}
+.server-setup small,
+.server-setup code {
+  overflow-wrap: anywhere;
+}
+.server-setup ol {
+  padding-left: 22px;
+  margin: 0;
+  line-height: 1.7;
+}
+.server-setup li + li {
+  margin-top: 8px;
+}
+.server-setup .setup-warning {
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: rgba(224, 148, 40, 0.12);
+  border: 1px solid rgba(224, 148, 40, 0.34);
+  font-size: 13px;
+  line-height: 1.65;
+}
