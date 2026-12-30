@@ -30,6 +30,10 @@ jobs:
           set -euo pipefail
           plutil -replace CFBundleShortVersionString -string "${TAG#v}" ios/Info.plist
           python3 -B ios/check_feed.py
+          # v1.5.0 predates the lipo argument order fix.
+          if [[ "$TAG" == v1.5.0 ]]; then
+            sed -i '' 's|xcrun lipo -verify_arch arm64 "$app/Starferry"|xcrun lipo "$app/Starferry" -verify_arch arm64|' ios/build.sh
+          fi
           bash ios/build.sh
           python3 -B ios/feed.py "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
           cd build/ios
