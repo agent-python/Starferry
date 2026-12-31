@@ -1,5 +1,6 @@
+import { makeScratch } from './scratch.mjs'
 // Build only from the verified desktop archive, never harvest a developer's release folder.
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { unzipSync } from 'fflate'
@@ -14,7 +15,7 @@ if (
     .includes(digest + '  Starferry-Windows-x64-' + version + '.zip')
 )
   throw Error('Archive digest mismatch')
-const tmp = mkdtempSync(join(release, 'msi-'))
+const tmp = makeScratch('msi')
 const seen = new Set()
 const files = []
 for (const [path, data] of Object.entries(unzipSync(zip))) {

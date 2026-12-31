@@ -1,3 +1,4 @@
+import { makeScratch } from './scratch.mjs'
 import { packageAssist } from './assist-package.mjs'
 import { pocketName, privateName, checkContents } from './pocket-package.mjs'
 import { loadPrivate } from './private-package.mjs'
@@ -17,7 +18,6 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   writeFileSync,
@@ -47,7 +47,7 @@ const service = join(release, '信令服务')
 const resources = join(output, 'resources')
 const archive = join(resources, 'app.asar')
 mkdirSync('.scratch', { recursive: true })
-const temp = mkdtempSync(resolve('.scratch', 'package-'))
+const temp = makeScratch('package')
 const contents = join(temp, 'app')
 for (const folder of [output, resources, service, contents, join(output, 'locales')])
   mkdirSync(folder, { recursive: true })

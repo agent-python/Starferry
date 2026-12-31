@@ -1,6 +1,7 @@
+import { makeScratch } from './scratch.mjs'
 import { strict as assert } from 'node:assert'
 import { randomBytes, createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, cpSync, writeFileSync, appendFileSync, existsSync } from 'node:fs'
+import { mkdirSync, cpSync, writeFileSync, appendFileSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { button, click, waitMedia, screenshot } from './harness.mjs'
@@ -16,7 +17,7 @@ export const durationLabel =
 if (!/^[\w-]{1,42}$/.test(durationLabel)) throw Error('Invalid run label')
 export function freezePocket() {
   if (!durationMinutes) return '.'
-  const dir = mkdtempSync(resolve('.scratch', 'pocket-duration-'))
+  const dir = makeScratch('pocket-duration')
   for (const name of ['desktop', 'native', 'web', 'star.png', 'setup.zip'])
     cpSync(join('build', name), join(dir, 'build', name), { recursive: true })
   writeFileSync(

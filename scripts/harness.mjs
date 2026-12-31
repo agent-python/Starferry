@@ -1,12 +1,12 @@
+import { makeScratch } from './scratch.mjs'
 import { _electron as electron } from 'playwright'
-import { join, resolve } from 'node:path'
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { collect } from './browser.mjs'
 
 mkdirSync('test-results', { recursive: true })
 mkdirSync('.scratch', { recursive: true })
 export async function desktop(label = 'host', errors = [], userData, fixtureApp = '.', args = []) {
-  const dir = userData || mkdtempSync(resolve('.scratch', label + '-'))
+  const dir = userData || makeScratch(label)
   const instance = await electron.launch({
     args: [
       fixtureApp,

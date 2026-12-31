@@ -1,4 +1,5 @@
-import { writeFileSync, appendFileSync, mkdirSync, mkdtempSync, cpSync, readFileSync } from 'node:fs'
+import { makeScratch } from './scratch.mjs'
+import { writeFileSync, appendFileSync, mkdirSync, cpSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
@@ -13,7 +14,7 @@ if (!/^[\w-]+$/.test(label) || !Number.isFinite(minutes) || minutes <= 0 || minu
   throw Error('Invalid run')
 const dir = resolve('test-results', label)
 mkdirSync(dir, { recursive: true })
-const temp = mkdtempSync(resolve('.scratch', 'run-'))
+const temp = makeScratch('run')
 for (const path of ['desktop', 'native', 'web', 'star.png'])
   cpSync(join('build', path), join(temp, 'build', path), { recursive: true })
 writeFileSync(

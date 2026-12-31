@@ -1,3 +1,4 @@
+import { makeScratch } from './scratch.mjs'
 import { strict as assert } from 'node:assert'
 import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -11,7 +12,7 @@ if (!runtime) throw Error('Specify a JDK in JAVA_HOME')
 const program = (name) => join(runtime, 'bin', name + (process.platform === 'win32' ? '.exe' : ''))
 const options = { windowsHide: true, timeout: 65000, encoding: 'utf8' }
 mkdirSync('.scratch', { recursive: true })
-const out = mkdtempSync(resolve('.scratch', 'storage-jvm-'))
+const out = makeScratch('storage-jvm')
 const dir = mkdtempSync(join(out, 'test-'))
 const compiled = spawnSync(
   program('javac'),

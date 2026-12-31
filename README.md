@@ -72,6 +72,17 @@ npm run verify
 
 ## 验证
 
+### 临时文件
+
+打包、验包和桌面测试脚本通过 `scripts/scratch.mjs` 的 `makeScratch(label)` 创建临时目录。进程正常结束、报错退出或收到可处理的中断时，只清理本进程登记的目录。正式发布包、`test-results`、外部传入的用户目录以及共享工具和缓存不参与清理。强制结束进程、断电或文件被占用时可能有残留。
+
+需要排查问题时可在 PowerShell 中用以下命令保留本次验包的临时目录。脚本会打印保留路径，排查后请按需清理，勿公开测试配置或凭据。
+
+```powershell
+$env:STARFERRY_KEEP_TEMP = '1'
+try { npm run verify } finally { Remove-Item Env:STARFERRY_KEEP_TEMP }
+```
+
 集成检查使用隔离用户目录、本机回环 HTTPS/WSS、模拟画面和输入组件的 `--dry-run`。实际桌面采集检查仅选择测试应用自己的窗口。语音和传输使用生成的测试数据。脚本不会注册常驻服务、改防火墙、安装驱动、替用户部署访问入口或向真实桌面发送按键。
 
 ```powershell

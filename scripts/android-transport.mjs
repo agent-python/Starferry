@@ -1,9 +1,10 @@
+import { makeScratch } from './scratch.mjs'
 import { strict as assert } from 'node:assert'
 import { randomBytes } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { join, resolve, delimiter } from 'node:path'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
 import { createServer } from 'node:https'
@@ -22,7 +23,7 @@ const jars = ['websocket.jar', 'slf4j-api.jar', 'slf4j-nop.jar', 'json-test.jar'
 )
 const options = { windowsHide: true, timeout: 30000, encoding: 'utf8' }
 mkdirSync('.scratch', { recursive: true })
-const out = mkdtempSync(resolve('.scratch', 'android-check-'))
+const out = makeScratch('android-check')
 const cp = [out, ...jars].join(delimiter)
 const compiled = spawnSync(
   program('javac'),

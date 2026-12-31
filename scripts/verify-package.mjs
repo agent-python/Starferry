@@ -1,9 +1,10 @@
+import { makeScratch } from './scratch.mjs'
 import { assistPaths, targets } from './assist-package.mjs'
 import { strict as assert } from 'node:assert'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve, sep } from 'node:path'
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, realpathSync, lstatSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, realpathSync, lstatSync } from 'node:fs'
 import { unzipSync } from 'fflate'
 import { listPackage, extractFile } from '@electron/asar'
 import { FuseState, FuseV1Options as Fuse, getCurrentFuseWire } from '@electron/fuses'
@@ -19,7 +20,7 @@ import { release } from './release-path.mjs'
 const tempRoot = join(root, '.scratch')
 mkdirSync(tempRoot, { recursive: true })
 assert.equal(realpathSync(tempRoot), tempRoot)
-const fresh = mkdtempSync(join(tempRoot, 'verify-archive-'))
+const fresh = makeScratch('verify-archive')
 const verified = {}
 const hash = (buf) => createHash('sha256').update(buf).digest('hex')
 const paths = readFileSync(join(release, 'SHA256SUMS.txt'), 'utf8').trimEnd().split(/\r?\n/)

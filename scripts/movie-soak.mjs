@@ -1,6 +1,6 @@
+import { makeScratch } from './scratch.mjs'
 import { strict as assert } from 'node:assert'
 import {
-  mkdtempSync,
   cpSync,
   writeFileSync,
   readdirSync,
@@ -19,7 +19,7 @@ const target = Number(process.argv[2] || 270)
 if (!Number.isFinite(target) || target < 1 || target > 400) throw Error('Invalid sample size')
 const folder = resolve('test-results', 'recording-soak')
 mkdirSync(folder, { recursive: true })
-const app = mkdtempSync(resolve('.scratch', 'movie-frozen-'))
+const app = makeScratch('movie-frozen')
 for (const path of ['desktop', 'native', 'web', 'star.png'])
   cpSync(join('build', path), join(app, 'build', path), { recursive: true })
 writeFileSync(

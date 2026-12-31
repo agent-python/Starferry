@@ -1,12 +1,13 @@
+import { makeScratch } from './scratch.mjs'
 import { spawnSync } from 'node:child_process'
-import { join, resolve, delimiter } from 'node:path'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { join, delimiter } from 'node:path'
+import { mkdirSync, writeFileSync } from 'node:fs'
 
 const runtime = process.env.JAVA_HOME
 const android = process.env.STAR_ANDROID_TOOLS
 if (!runtime || !android) throw Error('Set JAVA_HOME and STAR_ANDROID_TOOLS')
 mkdirSync('.scratch', { recursive: true })
-const out = mkdtempSync(resolve('.scratch', 'private-session-'))
+const out = makeScratch('private-session')
 const jars = ['json-test.jar', 'websocket.jar', 'slf4j-api.jar', 'slf4j-nop.jar'].map((name) =>
   join(android, name),
 )

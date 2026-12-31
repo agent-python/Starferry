@@ -1,8 +1,8 @@
+import { makeScratch } from './scratch.mjs'
 import { execFileSync } from 'node:child_process'
 import {
   copyFileSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   writeFileSync,
@@ -23,7 +23,7 @@ const test = process.argv.includes('--test')
 const all = process.argv.includes('--all')
 for (const folder of [build, root]) mkdirSync(folder, { recursive: true })
 assert.equal(realpathSync(root), root)
-const scratch = mkdtempSync(join(root, 'assist-build-'))
+const scratch = makeScratch('assist-build')
 const site = join(scratch, 'site')
 mkdirSync(join(site, 'assets'), { recursive: true })
 for (const name of readdirSync(own)) {

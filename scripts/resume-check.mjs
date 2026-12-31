@@ -1,3 +1,4 @@
+import { makeScratch } from './scratch.mjs'
 import { strict as assert } from 'node:assert'
 import { join } from 'node:path'
 import { randomBytes, createHash } from 'node:crypto'
@@ -13,7 +14,7 @@ collect(page, 'sender', errors)
 const mb = Number(process.env.MB || 48)
 const data = randomBytes(mb * 1024 ** 2 + 311)
 const filename = 'resume-' + mb + '.bin'
-const path = join(dest, '..', filename)
+const path = join(makeScratch('resume-input'), filename)
 writeFileSync(path, data)
 const hash = (buf) => createHash('sha256').update(buf).digest('hex')
 const connect = async () => {

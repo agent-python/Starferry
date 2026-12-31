@@ -1,10 +1,11 @@
+import { makeScratch } from './scratch.mjs'
 import { strict as assert } from 'node:assert'
-import { join, resolve } from 'node:path'
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { desktop, startServer, button, click, screenshot } from './harness.mjs'
 import { openBrowser, collect, eventually } from './browser.mjs'
 const errors = []
-const root = join(mkdtempSync(resolve('.scratch', 'catalog-data-')), '项目资料')
+const root = join(makeScratch('catalog-data'), '项目资料')
 mkdirSync(join(root, '图片'), { recursive: true })
 mkdirSync(join(root, '文稿'), { recursive: true })
 for (let i = 0; i < 21; i++)

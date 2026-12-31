@@ -1,5 +1,6 @@
+import { makeScratch } from './scratch.mjs'
 import { strict as assert } from 'node:assert'
-import { cpSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -15,7 +16,7 @@ const label = process.argv[3] || 'web-lifetime'
 if (!/^[A-Za-z0-9_-]{1,32}$/.test(label)) throw Error('Invalid report folder')
 const dir = resolve('test-results', label)
 mkdirSync(dir, { recursive: false })
-const root = mkdtempSync(resolve('.scratch', 'frozen-web-'))
+const root = makeScratch('frozen-web')
 cpSync('build/web', root, { recursive: true })
 const errors = []
 const bind = '127.0.0.1',

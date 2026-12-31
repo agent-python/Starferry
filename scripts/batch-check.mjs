@@ -1,12 +1,13 @@
+import { makeScratch } from './scratch.mjs'
 import { strict as assert } from 'node:assert'
-import { join, resolve } from 'node:path'
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { randomBytes, createHash } from 'node:crypto'
 import { unzipSync } from 'fflate'
 import { desktop, startServer, button, click, screenshot } from './harness.mjs'
 import { openBrowser, collect, eventually } from './browser.mjs'
 const errors = []
-const folder = join(mkdtempSync(resolve('.scratch', 'batch-fixture-')), '会议资料')
+const folder = join(makeScratch('batch-fixture'), '会议资料')
 mkdirSync(join(folder, '插图'), { recursive: true })
 const data = randomBytes(1024 * 1024 * 4 + 33)
 writeFileSync(join(folder, '插图', '帧 01.bin'), data)

@@ -1,8 +1,8 @@
+import { makeScratch } from './scratch.mjs'
 import { execFileSync } from 'node:child_process'
 import {
   copyFileSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   writeFileSync,
@@ -44,7 +44,7 @@ assert.ok(
 for (const directory of ['.scratch', 'build', 'test-results', release])
   mkdirSync(directory, { recursive: true })
 assert.equal(realpathSync('.scratch'), resolve('.scratch'))
-const temp = mkdtempSync(resolve('.scratch', 'pocket-build-'))
+const temp = makeScratch('pocket-build')
 const path = (name) => join(temp, name)
 const tool = (name) => join(jdk, 'bin', name + '.exe')
 const aapt = path('aapt2.exe')

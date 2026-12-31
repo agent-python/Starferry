@@ -1,3 +1,4 @@
+import { makeScratch } from './scratch.mjs'
 import { strict as assert } from 'node:assert'
 import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -5,7 +6,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { get } from 'node:https'
 import { resolve, join } from 'node:path'
-import { cpSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
+import { cpSync, writeFileSync, readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { turnDuration } from './turn-duration.mjs'
 import { exerciseConditions } from './conditions.mjs'
@@ -13,7 +14,7 @@ import { identity } from '../src/service/certificate.ts'
 import { desktop, click, button, waitMedia, invitation } from './harness.mjs'
 import { collect, openBrowser, eventually } from './browser.mjs'
 
-const dir = mkdtempSync(resolve('.scratch', 'relay-test-'))
+const dir = makeScratch('relay-test')
 const opt = (name) => process.argv.find((v) => v.startsWith('--' + name + '='))?.split('=')[1]
 const minutes = Number(opt('minutes') || 0),
   label = opt('label') || 'turn-duration'
