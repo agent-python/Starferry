@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { exchange, syncFile } from '../src/desktop/folder-sync'
@@ -20,7 +20,8 @@ const d = {
 }
 const pass = 'temporary vault password'
 test('synchronize favorites additively, no key or MAC, no trust transfer', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'star-sync-'))
+  // CI can expose TEMP as an 8.3 alias. Use the actual path while leaving exchange's path guard intact.
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'star-sync-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const file = join(dir, syncFile),
     ok = () => true
@@ -46,7 +47,7 @@ test('synchronize favorites additively, no key or MAC, no trust transfer', async
   assert.deepEqual(await readFile(file), after)
 })
 test('empty sync directory is not recreated during a poll', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'star-empty-'))
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'star-empty-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   await assert.rejects(exchange(dir, pass, [d], () => true, true))
 })
