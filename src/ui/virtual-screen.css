@@ -1,0 +1,39 @@
+.virtual-guide ul,
+.virtual-guide ol {
+  font-size: 13px;
+  margin: 0;
+  padding: 0;
+}
+.virtual-guide ol {
+  line-height: 1.7;
+  padding-left: 19px;
+}
+.virtual-guide li + li {
+  margin-top: 7px;
+}
+.virtual-guide ul li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: var(--wash);
+  padding: 11px;
+  border-radius: 10px;
+}
+.virtual-guide ul span {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.virtual-choice:empty {
+  display: none;
+}
+.virtual-choice button[aria-pressed='true'] {
+  background: var(--wash);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.share-card .display-check {
+  align-self: center;
+  margin: 8px 0 -10px;
+  font-size: 12px;
+  gap: 5px;
+}

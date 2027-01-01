@@ -11,7 +11,10 @@ const folder = resolve('test-results')
 mkdirSync(folder, { recursive: true })
 const existing = process.argv.includes('--existing')
 const full = process.argv.includes('--all')
-import { release } from './release-path.mjs'
+import { release, version } from './release-path.mjs'
+const windowsAndroid = process.argv.includes('--windows-android')
+if (windowsAndroid)
+  assert.ok(existing && !full, 'Select only the Windows and Android kit using --existing')
 const path = join(existing ? release : folder, startPage)
 const mock = Buffer.alloc(1_048_721, 37)
 const sum = (data) => createHash('sha256').update(data).digest('hex')
@@ -55,6 +58,25 @@ try {
     })),
   )
   if (full || !existing) assert.equal(hrefs.filter((a) => a.download).length, downloads.length)
+  if (windowsAndroid) {
+    const expected = [
+      pocketName,
+      privateName,
+      'Starferry-Windows-x64-' + version + '.zip',
+      'Starferry-Windows-x64-' + version + '.msi',
+      'Starferry-Windows-x64-' + version + '.7z',
+      'Starferry-Upgrade-x64-to-' + version + '.exe',
+      'Starferry-Relay-' + version + '.zip',
+      'Starferry-Source-' + version + '.zip',
+    ]
+    assert.deepEqual(
+      hrefs
+        .map((a) => a.download)
+        .filter(Boolean)
+        .sort(),
+      expected.sort(),
+    )
+  }
   for (const a of hrefs) {
     const local = fileURLToPath(a.url)
     if (existing) {
@@ -98,7 +120,7 @@ try {
     assert.match(await details.locator('code').innerText(), /^[a-f0-9]{64}$/)
     await details.locator('summary').click()
   }
-  if (!existing || full) {
+  if (!existing || full || windowsAndroid) {
     const apks = hrefs.filter((a) => a.download.endsWith('.apk')).map((a) => a.download)
     assert.deepEqual(apks, [privateName, pocketName])
   }
@@ -112,13 +134,22 @@ try {
   assert.ok((await p.getByRole('status').innerText()).includes('摘要不匹配'))
   await check('bad', bytes.subarray(0, 100))
   assert.ok((await p.getByRole('status').innerText()).includes('大小不符'))
-  if (existing && full) {
+  if (existing && (full || windowsAndroid)) {
     const original = fileURLToPath(hrefs.find((a) => a.download?.includes('Windows-x64')).url)
     await p.locator('#file').setInputFiles(original)
     await p.locator('#stop').click()
     await p.getByText(/已停止校验/).waitFor()
     await p.locator('#file').setInputFiles(original)
     await p.locator('#result[data-kind="ok"]').waitFor({ timeout: 30000 })
+    if (windowsAndroid) {
+      for (const item of hrefs.filter((a) => /\.7z$|\.exe$|\.msi$/.test(a.download))) {
+        await p.locator('#file').setInputFiles(fileURLToPath(item.url))
+        await p
+          .locator('#result[data-kind="ok"]')
+          .filter({ hasText: item.download })
+          .waitFor({ timeout: 30000 })
+      }
+    }
   }
   await p.emulateMedia({ colorScheme: 'dark' })
   await shot('library-dark')
@@ -129,7 +160,8 @@ try {
     scope: existing ? 'packaged' : 'fixture',
     packages: hrefs.filter((a) => a.download).length,
     views: views.length,
-    fullSize: existing && full,
+    fullSize: existing && (full || windowsAndroid),
+    windowsAndroid,
     checks: ['valid', 'modified', 'truncated'],
     externalRequests: 0,
   }

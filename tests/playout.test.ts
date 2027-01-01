@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import {
   applyProfile,
   defaults,
+  mobileSessionSettings,
   deviceProfile,
   settings,
   webPrefs,
@@ -50,6 +51,22 @@ test('兼容已有配置，0 表示低延迟请求，独立偏好不应覆盖安
   }
   for (const mode of [true, 15, 300, 1.5, '0', -5, Infinity])
     assert.equal(settings.safeParse({ ...old, playout: mode }).success, false)
+})
+
+test('专网跟手档保留码率上限，旧版和省流设置保持不变，设备单独设置优先', () => {
+  const old = defaults()
+  const smooth = settings.parse({ ...old, ...webPrefs({ mobileQuality: 'smooth' }) })
+  const baseline = mobileSessionSettings(old, true).quality
+  assert.equal(baseline.fps, 30)
+  assert.deepEqual(mobileSessionSettings(smooth, false).quality, baseline)
+  const active = mobileSessionSettings(smooth, true)
+  assert.deepEqual(active.quality, { ...baseline, fps: 60, mbps: 4 })
+  assert.equal(mobileSessionSettings({ ...smooth, mobileQuality: 'low' }, true).quality.fps, 15)
+  assert.deepEqual(
+    mobileSessionSettings({ ...smooth, mobileQuality: 'custom' }, true).quality,
+    old.quality,
+  )
+  assert.deepEqual(applyProfile(active, profileDefaults(old)).quality, old.quality)
 })
 
 test('同一接收器只设置一次，同时支持音视频和恢复自动', () => {

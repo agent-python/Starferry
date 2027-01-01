@@ -18,10 +18,40 @@ export function avcEncoder(
   }
 }
 
+// Only prefer a device implementation when this browser explicitly supports it.
+// A late probe affects future streams only. Never hold up codec negotiation.
+const accelerated = [false, false]
+const generations = [0, 0]
+export function canPreferHardware(host: boolean) {
+  return accelerated[Number(host)]
+}
+async function detectHardware(host: boolean) {
+  const index = Number(host),
+    generation = ++generations[index]
+  accelerated[index] = false
+  try {
+    const result = host
+      ? await VideoEncoder.isConfigSupported({
+          ...avcEncoder(1280, 720, 4000000, 60),
+          hardwareAcceleration: 'prefer-hardware',
+        })
+      : await VideoDecoder.isConfigSupported({
+          codec: AVC,
+          optimizeForLatency: true,
+          hardwareAcceleration: 'prefer-hardware',
+        })
+    if (generation === generations[index])
+      accelerated[index] =
+        !!result.supported && result.config?.hardwareAcceleration === 'prefer-hardware'
+  } catch {
+    /* use the browser default */
+  }
+}
 export async function supportsAvc(host: boolean, limit = host ? 1250 : 540): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     // An optional codec probe must not hold up a connection on a phone.
+    void detectHardware(host)
     const probe = host
       ? VideoEncoder.isConfigSupported(avcEncoder(1280, 720, 2_000_000, 30)).then(
           (v) => !!v.supported && v.config?.avc?.format === 'annexb',

@@ -1,3 +1,5 @@
+import { ScreenChoice, VirtualScreenSetup } from './VirtualScreen'
+import { MonitorUp } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import QRCode from 'qrcode'
 import { MobileSetup } from './MobileSetup'
@@ -95,6 +97,27 @@ export function Dashboard(props: DashboardProps) {
   const [discover, setDiscover] = useState(false)
   const [filter, setFilter] = useState<'recent' | 'favorite'>('recent')
   const [settingsTab, setSettingsTab] = useState('general')
+  const [nextVersion, nextUpdate] = useState<string>()
+  useEffect(() => {
+    const api = window.star?.companion
+    if (!api) return
+    let live = true
+    function refresh() {
+      void api?.({ type: 'status' })
+        .then((s) => {
+          if (live) nextUpdate(s.newer ? s.latest : undefined)
+        })
+        .catch(() => {})
+    }
+    refresh()
+    const timer = setInterval(refresh, 20000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      live = false
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [tab])
   const list =
     filter === 'recent'
       ? devices.filter((d) => d.last > 0).sort((a, b) => b.last - a.last)
@@ -156,6 +179,11 @@ export function Dashboard(props: DashboardProps) {
               <button className="text-btn" onClick={() => setTab('home')}>
                 <i className="status-dot online" />
                 本机共享中
+              </button>
+            )}
+            {nextVersion && tab === 'home' && (
+              <button className="text-btn" onClick={() => prefs('extras')}>
+                更新至 {nextVersion}
               </button>
             )}
             <IconButton title="锁定客户端" onClick={lock}>
@@ -508,7 +536,13 @@ export function Discover({
     </Modal>
   )
 }
-function ShareCard({ info, share, notice, network }: DashboardProps & { network: () => void }) {
+function ShareCard({
+  info,
+  devices,
+  share,
+  notice,
+  network,
+}: DashboardProps & { network: () => void }) {
   const state = info.share
   const ready = state.status === 'ready',
     opening = state.status === 'opening'
@@ -519,6 +553,7 @@ function ShareCard({ info, share, notice, network }: DashboardProps & { network:
   const [digest, showDigest] = useState(false)
   const pages = useBoard()
   const [preparing, setPreparing] = useState(false)
+  const [checkingScreen, checkScreen] = useState(false)
   useEffect(() => {
     if (mobileSetup && state.mobile === 'online' && ready) {
       setMobileSetup(false)
@@ -528,6 +563,7 @@ function ShareCard({ info, share, notice, network }: DashboardProps & { network:
   useEffect(() => {
     if (info.share.pending) {
       setPreparing(false)
+      checkScreen(false)
       showDigest(false)
       setInvite(false)
     }
@@ -561,6 +597,15 @@ function ShareCard({ info, share, notice, network }: DashboardProps & { network:
     return (
       <TravelStandby
         travel={state.travel}
+        loginMode={
+          info.os === 'win32' && !state.browserName && !info.hasLock ? !!state.resumeOnLogin : undefined
+        }
+        toggleLogin={() =>
+          void window
+            .star!.share(state.resumeOnLogin ? 'disarm-login' : 'arm-login')
+            .catch((e) => notice(reason(e)))
+        }
+        helper={{ info, devices, notice }}
         power={state.travelPower}
         now={now}
         checking={!!state.mobileChecking}
@@ -745,6 +790,13 @@ function ShareCard({ info, share, notice, network }: DashboardProps & { network:
           </button>
         )}
       </div>
+      {info.os === 'win32' && !ready && !opening && (
+        <button className="text-btn display-check" type="button" onClick={() => checkScreen(true)}>
+          <MonitorUp size={14} />
+          虚拟屏与本机显示器
+        </button>
+      )}
+      {checkingScreen && !state.pending && <VirtualScreenSetup close={() => checkScreen(false)} />}
       {mobileSetup && !ready && (
         <MobileSetup
           info={info}
@@ -1052,6 +1104,18 @@ export function Incoming({ info, notice, onReject }: WithInfo & { onReject: () =
                   </option>
                 ))}
               </select>
+            )}
+            {!materials && !windows && info.os === 'win32' && (
+              <ScreenChoice
+                items={displays}
+                value={screen}
+                multi={multi}
+                choose={(id) => {
+                  select(id)
+                  setMulti(false)
+                  setGrid(false)
+                }}
+              />
             )}
             {!materials && !windows && displays.length > 1 && (
               <Field label="允许对方切换所有显示器">

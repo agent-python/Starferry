@@ -10,7 +10,7 @@ let viewer = await desktop('profile-viewer', errors),
 const store = () => p.evaluate(() => window.star.boot())
 const entry = async () => (await store()).book?.devices[0]
 const title = '设计工作站'
-const request = async () => {
+const request = async (multiple = false) => {
   await click(p, '连接 ' + title)
   const options = p.getByRole('dialog', { name: title })
   assert.equal(await button(options, '仅观看').getAttribute('aria-pressed'), 'true')
@@ -18,6 +18,10 @@ const request = async () => {
   const pin = await h.evaluate(async () => (await window.star.boot()).share.pin)
   await p.getByPlaceholder('输入对方的 8 位验证码').fill(pin)
   await click(p, '申请仅观看')
+  const source = h.getByLabel('选择共享来源')
+  await source.selectOption('test-1')
+  const allow = h.getByRole('switch', { name: '允许切屏' })
+  if ((await allow.isChecked()) !== multiple) await allow.click()
   await click(h, '允许本次连接')
   await waitMedia(p, 4)
   await click(p, '画面与声音')
@@ -49,7 +53,10 @@ try {
   assert.equal(initial.computerSound, false)
   assert.equal(initial.codec, 'VP8')
   assert.equal(initial.playout, 75)
-  await request()
+  await request(true)
+  await p.getByLabel('切换显示器').selectOption('test-2')
+  await p.locator('.screen-facts').getByText('对方虚拟屏').waitFor()
+  await p.waitForFunction(() => document.querySelector('video')?.videoHeight > 0)
   assert.equal(await p.getByLabel('分辨率上限').inputValue(), '720')
   assert.equal(await button(p, '铺满').getAttribute('aria-pressed'), 'true')
   assert.equal(await p.getByRole('switch', { name: '弱网保护' }).getAttribute('aria-checked'), 'false')
@@ -58,6 +65,7 @@ try {
   await p.getByLabel('播放缓冲').selectOption('0')
   await click(p, '办公')
   await click(p, '完整显示')
+  await click(p, '放大')
   await click(p, '仅为这台设备保存')
   await eventually(
     async () => (await entry())?.profile?.quality.height === 1440,
@@ -73,14 +81,26 @@ try {
   assert.equal(revised.quality.height, 1440)
   assert.equal(revised.mode, 'watch')
   assert.equal(revised.fit, 'contain')
+  assert.deepEqual(revised.screen, { id: 'test-2', width: 1440, height: 900, zoom: 1.25 })
   assert.equal(revised.codec, 'VP8')
   assert.equal(revised.playout, 0)
   assert.deepEqual((await store()).settings, inherit)
   await click(p, '我的设备')
-  await request()
+  await request(true)
+  await p.locator('.screen-facts').getByText('对方虚拟屏').waitFor()
+  await p.locator('.zoom-line').filter({ hasText: '125%' }).waitFor()
+  assert.equal(await p.getByLabel('切换显示器').inputValue(), 'test-2')
   assert.equal(await p.getByLabel('分辨率上限').inputValue(), '1440')
   assert.equal(await p.getByLabel('播放缓冲').inputValue(), '0')
   assert.equal(await button(p, '完整显示').getAttribute('aria-pressed'), 'true')
+  await click(p, '结束会话')
+  await button(h, '复制邀请链接').waitFor()
+  // The same favorite must not enlarge the host's new scope of approval.
+  await request(false)
+  await p.locator('.screen-facts').getByText('对方屏幕').waitFor()
+  assert.equal(await p.getByLabel('切换显示器').count(), 0)
+  await p.locator('.zoom-line').filter({ hasText: '100%' }).waitFor()
+  assert.equal((await entry()).profile.screen.id, 'test-2')
   await click(p, '下次恢复默认设置')
   await eventually(async () => !(await entry())?.profile, 'profile reset')
   await click(p, '结束会话')
@@ -93,6 +113,8 @@ try {
     restarted: true,
     savedDuringSession: true,
     resumedProfile: true,
+    allowedMonitorAndZoom: true,
+    restrictedToNewApproval: true,
     reset: true,
     globalUnchanged: true,
   }

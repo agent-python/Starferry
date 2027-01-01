@@ -87,6 +87,7 @@ public final class PrivateCheck {
     }
     public static void main(String[] args)throws Exception{
         storage();
+        RouteCheck.run();
         PrivateSessionCheck.run();
     }
 }

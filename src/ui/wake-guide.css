@@ -1,0 +1,32 @@
+.wake-guide {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  min-width: 0;
+}
+.wake-guide select {
+  max-width: 100%;
+}
+.wake-guide code {
+  user-select: text;
+}
+.wake-guide .wake-line {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  gap: 6px;
+  align-items: center;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.wake-guide .wake-line small {
+  grid-column: 2/-1;
+  line-height: 1.5;
+}
+.wake-guide ol {
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.65;
+}
+.wake-guide progress {
+  max-width: 100px;
+}

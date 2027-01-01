@@ -4,7 +4,13 @@ import { release, type Status } from '../shared/companion'
 import type { z } from 'zod'
 export type Item = z.infer<typeof release>
 export async function manifest(origin: Status['origin']) {
-  const r = await fetch(origin + '/updates.json', {
+  return release.parse(await readIndex(origin, 'updates.json'))
+}
+export async function readIndex(
+  origin: string,
+  name: 'updates.json' | 'updates-delta.json' | 'updates-v2.json',
+) {
+  const r = await fetch(origin + '/' + name, {
     redirect: 'error',
     signal: AbortSignal.timeout(12000),
   })
@@ -21,7 +27,7 @@ export async function manifest(origin: Status['origin']) {
   } finally {
     await reader.cancel()
   }
-  return release.parse(JSON.parse(bytes.toString('utf8')))
+  return JSON.parse(bytes.toString('utf8')) as unknown
 }
 export async function verifiedFile(response: Response, item: Item, path: string) {
   if (!response.ok || !response.body) throw Error('下载失败')

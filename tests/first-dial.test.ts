@@ -3,7 +3,12 @@ import { test, type TestContext } from 'node:test'
 import { firstDial } from '../src/client/first-dial'
 import type { ViewerWire, WireListener } from '../src/shared/link'
 
-async function demo(t: TestContext, budget = 25000, synchronous = false) {
+async function demo(
+  t: TestContext,
+  budget = 25000,
+  synchronous = false,
+  purpose: 'connect' | 'return' = 'connect',
+) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 150000 })
   const attempts: WireListener[] = [],
     sends: string[] = [],
@@ -35,6 +40,7 @@ async function demo(t: TestContext, budget = 25000, synchronous = false) {
     Date.now() + budget,
     () => active.same,
     (n) => retries.push(n),
+    purpose,
   )
   t.after(wire.close)
   await Promise.resolve()
@@ -109,6 +115,45 @@ test('a rapid failure is capped and keeps the last actionable error', async (t) 
   assert.deepEqual(d.retries, [2, 3])
   assert.deepEqual(d.events, ['closed:check account'])
   assert.equal(d.attempts.length, 3)
+  assert.deepEqual(d.sends, [])
+})
+test('saved return survives a route that reports online but refuses the first three handshakes', async (t) => {
+  const d = await demo(t, 25000, false, 'return')
+  for (const [i, ms] of [800, 2100, 3600].entries()) {
+    d.attempts[i].closed('temporary')
+    d.tick(ms)
+  }
+  assert.equal(d.attempts.length, 4)
+  assert.deepEqual(d.events, [])
+  for (const stale of d.attempts.slice(0, 3)) stale.opened()
+  d.attempts[3].opened()
+  d.attempts[3].closed('disconnect')
+  d.tick(30000)
+  assert.deepEqual(d.events, ['open', 'closed:disconnect'])
+  assert.deepEqual(d.sends, ['4:join'])
+  assert.deepEqual(d.retries, [2, 3, 4])
+})
+test('return backoff stays bounded and ends immediately on explicit rejection', async (t) => {
+  const d = await demo(t, 25000, false, 'return')
+  for (const [i, ms] of [800, 2100, 3600, 4500, 5000, 5000].entries()) {
+    d.attempts[i].closed('temporary')
+    d.tick(ms)
+    assert.equal(d.attempts.length, i + 2)
+  }
+  d.attempts[6].fail('policy')
+  d.tick(60000)
+  assert.equal(d.attempts.length, 7)
+  assert.deepEqual(d.events, ['fail:policy'])
+  assert.deepEqual(d.sends, [])
+})
+test('return backoff never extends an almost expired request', async (t) => {
+  const d = await demo(t, 7000, false, 'return')
+  for (const [i, ms] of [800, 2100, 3600].entries()) {
+    d.attempts[i].closed('temporary')
+    d.tick(ms)
+  }
+  assert.equal(d.attempts.length, 3)
+  assert.deepEqual(d.events, ['closed:temporary'])
   assert.deepEqual(d.sends, [])
 })
 test('cancel immediately withdraws a scheduled retry', async (t) => {

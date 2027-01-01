@@ -61,7 +61,10 @@ try {
   await p.exposeBinding('phonePort', async (_source, msg) => {
     const { id, type, raw } = msg
     try {
-      if (type === 'open') {
+      if (type === 'screen-mode') {
+        assert.deepEqual(Object.keys(msg).sort(), ['id', 'type'])
+        await tell({ type, id, raw: '1440 3200 90' })
+      } else if (type === 'open') {
         assert.match(msg.origin, /^https:\/\/127\.0\.0\.1:\d+$/)
         opened.push(msg.pair)
         if (silent) {
@@ -199,6 +202,7 @@ try {
   await waitMedia(p, 6)
   await p.waitForSelector('.stage.interactive')
   await click(p, '画面与声音')
+  await p.locator('.screen-facts').getByText('1440 × 3200 · 90 Hz', { exact: true }).waitFor()
   const usage = p.locator('.mobile-traffic')
   await usage.waitFor()
   const profile = p.getByLabel('分辨率上限')

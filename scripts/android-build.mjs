@@ -265,7 +265,9 @@ assert.deepEqual(permissions, [
   'CAMERA',
   ...(embedded ? ['CHANGE_NETWORK_STATE'] : []),
   'INTERNET',
+  'POST_NOTIFICATIONS',
   'RECORD_AUDIO',
+  'REQUEST_INSTALL_PACKAGES',
 ])
 if (embedded) assert.ok(details.includes("native-code: 'arm64-v8a' 'x86_64'"))
 const info = checkContents(artifact, native?.parts)

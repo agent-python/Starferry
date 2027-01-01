@@ -201,7 +201,71 @@ internal static class InputBridge {
             default:throw new ArgumentException();
         }
     }
+    // Read only the active desktop source rectangles and output types. Do not
+    // transmit display EDIDs, serial numbers or hardware/adapter identifiers.
+    // The virtual desktop uses physical pixels, including negative origins.
+    [StructLayout(LayoutKind.Sequential)]
+    struct AdapterId { public uint low; public int high; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct PathSource { public AdapterId adapter; public uint id, modeIndex, flags; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct PathTarget {
+        public AdapterId adapter;
+        public uint id, modeIndex;
+        public int technology;
+        public uint rotation, scaling, refreshN, refreshD, scanOrder;
+        public int available;
+        public uint flags;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct DisplayPath { public PathSource source; public PathTarget target; public uint flags; }
+    // DISPLAYCONFIG_MODE_INFO contains a 48-byte union. Read only SOURCE_MODE.
+    [StructLayout(LayoutKind.Explicit, Size=64)]
+    struct DisplayMode {
+        [FieldOffset(0)] public uint kind;
+        [FieldOffset(4)] public uint id;
+        [FieldOffset(8)] public AdapterId adapter;
+        [FieldOffset(16)] public uint width;
+        [FieldOffset(20)] public uint height;
+        [FieldOffset(28)] public int x;
+        [FieldOffset(32)] public int y;
+    }
+    [DllImport("user32.dll",ExactSpelling=true)]
+    static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+    [DllImport("user32.dll",ExactSpelling=true)]
+    static extern int QueryDisplayConfig(uint flags,ref uint pathCount,[Out] DisplayPath[] paths,
+        ref uint modeCount,[Out] DisplayMode[] modes, IntPtr topology);
+    static int readDisplayPaths(){
+        if(Marshal.SizeOf(typeof(DisplayPath))!=72 || Marshal.SizeOf(typeof(DisplayMode))!=64)return 3;
+        const uint activeOnly=2;
+        for(int attempt=0;attempt<3;attempt++){
+            uint np,nm;
+            if(GetDisplayConfigBufferSizes(activeOnly,out np,out nm)!=0||np>256||nm>1024)return 6;
+            DisplayPath[] paths=new DisplayPath[np];
+            DisplayMode[] modes=new DisplayMode[nm];
+            int result=QueryDisplayConfig(activeOnly,ref np,paths,ref nm,modes,IntPtr.Zero);
+            if(result==122)continue; // topology changed between the two calls
+            if(result!=0||np>paths.Length||nm>modes.Length)return 6;
+            StringBuilder output=new StringBuilder();
+            for(int i=0;i<np;i++){
+                DisplayPath path=paths[i];
+                if((path.flags&1)==0)continue;
+                if(path.source.modeIndex>=nm)return 6;
+                DisplayMode mode=modes[path.source.modeIndex];
+                if(mode.kind!=1||mode.id!=path.source.id||
+                   mode.adapter.low!=path.source.adapter.low||mode.adapter.high!=path.source.adapter.high)return 6;
+                output.AppendFormat(CultureInfo.InvariantCulture,"{0} {1} {2} {3} {4}\n",
+                    mode.x,mode.y,mode.width,mode.height,path.target.technology);
+            }
+            Console.Write(output.ToString());
+            return 0;
+        }
+        return 6;
+    }
     static int Main(string[] args){
+        if(args.Length==1&&args[0]=="--display-paths"){
+            try{return readDisplayPaths();}catch(Exception){return 6;}
+        }
         test=args.Length==1&&args[0]=="--dry-run";
         if(!test&&(args.Length!=1||!uint.TryParse(args[0],out owner)||owner==0))return 2;
         if(!Console.IsInputRedirected)return 2;

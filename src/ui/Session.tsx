@@ -1,3 +1,4 @@
+import { Departure } from './Departure'
 import { routeNames } from '../shared/protocol'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
@@ -52,6 +53,7 @@ import { byteSize, duration, intentText, GRID, type Drawing } from '../shared/pr
 import {
   applyProfile,
   profileDefaults,
+  displayChoice,
   type Settings,
   type Device,
   type DeviceProfile,
@@ -70,6 +72,7 @@ import {
   reason,
   useNow,
   writeLocal,
+  readLocal,
   type WithInfo,
 } from './common'
 import { Stage, type Pen, type PointerMode, type ViewOptions } from './Stage'
@@ -82,7 +85,11 @@ import {
   OriginalShot,
 } from './SessionTools'
 import { pocket, pocketView } from '../client/pocket'
+import { ViewBar, ScreenFacts } from './ViewTools'
+import type { Position } from '../client/viewport'
+import { DesktopTools, DeskReview } from './DesktopTools'
 import { WakePanel } from './WakePanel'
+import { PhoneDock } from './PhoneDock'
 import { GameTools, KeyboardTools, startLayout, TouchKeys } from './Keypad'
 import { QualityPanel } from './Preferences'
 import { leftText, powerText } from '../shared/travel'
@@ -138,6 +145,22 @@ export function Session({
   const host = peer.role === 'host',
     fileOnly = info.mode === 'files',
     demo = info.route === 'demo'
+  const permit = local.share.wakeOnce
+  useEffect(() => {
+    if (!host || phase !== 'ready' || info.paused || snap.switchingPath || info.recoveringUntil) return
+    peer.wake.standby(permit, info.travel?.expires)
+  }, [
+    peer,
+    host,
+    phase,
+    info.epoch,
+    info.paused,
+    info.travel?.expires,
+    info.recoveringUntil,
+    grants.control,
+    snap.switchingPath,
+    permit?.receipt,
+  ])
   const profile = preferences?.device.profile
   const settings = useMemo(() => applyProfile(local.settings, profile), [local.settings, profile])
   const now = useNow()
@@ -160,9 +183,33 @@ export function Session({
   const [immersive, setImmersive] = useState(false)
   const [full, setFull] = useState(false)
   const [top, setTop] = useState(false)
-  const [pointing, setPointing] = useState<PointerMode>('direct')
+  const mobile = useMobileView(
+    shell,
+    !host && !fileOnly && !info.paused && !info.recoveringUntil && phase === 'ready',
+    notice,
+  )
+  const handHeld = mobile.touch
+  const [pointing, setPointing] = useState<PointerMode>(() => {
+    if (!handHeld) return 'direct'
+    const preference = readLocal<unknown>('touchMode', 'safe')
+    return preference === 'direct' || preference === 'trackpad' ? preference : 'safe'
+  })
+  const [localPointer, highlight] = useState(() => readLocal<unknown>('localPointer', true) !== false)
+  const aim = useRef<Position | undefined>(undefined)
+  const choosePointer = (v: PointerMode) => {
+    keys.release()
+    if (v === 'precision' || v === 'safe') {
+      setTouch(false)
+      setPhysical(false)
+      setEditing(false)
+    }
+    if (handHeld && (v === 'safe' || v === 'direct' || v === 'trackpad')) writeLocal('touchMode', v)
+    setPointing(v)
+  }
   const [speed, setSpeed] = useState(settings.cursorSpeed)
   const [view, setView] = useState<ViewOptions>({ fit: settings.fit, zoom: 1, dx: 0, dy: 0 })
+  const initialScreen = useRef(profile?.screen)
+  const requestedScreen = useRef(false)
   const [pen, setPen] = useState<Pen>()
   const [volume, setVolume] = useState(settings.computerSound ? 85 : 0)
   const [locked, setLock] = useState(false)
@@ -177,18 +224,15 @@ export function Session({
   const [overlayStats, setOverlayStats] = useState(false)
   const [unread, setUnread] = useState(false)
 
-  const mobile = useMobileView(
-    shell,
-    !host && !fileOnly && !info.paused && !info.recoveringUntil && phase === 'ready',
-    notice,
-  )
+  const requested = snap.protection?.ceiling || snap.quality
+  const motionAvailable = peer.usingStream && stats.codec === 'H264' && !fileOnly
+  const motionSwitch =
+    motionAvailable &&
+    requested.height <= 720 &&
+    requested.mbps >= 3 &&
+    (requested.fps === 30 || requested.fps === 60)
   const traffic = useMobileTraffic({
-    active:
-      !host &&
-      !fileOnly &&
-      !tv &&
-      !demo &&
-      !!(info.mobile || pocket || (!window.star && navigator.maxTouchPoints > 0)),
+    active: !host && !fileOnly && !tv && !demo && !!(info.mobile || handHeld),
     privateLink: !!info.mobile,
     settings: local.settings,
     save,
@@ -204,6 +248,8 @@ export function Session({
     !merged &&
     !host &&
     !snap.waitingFrame &&
+    !snap.switchingPath &&
+    !info.recoveringUntil &&
     !info.paused &&
     !locked &&
     phase === 'ready'
@@ -211,7 +257,21 @@ export function Session({
   const offered = tasks.filter((r) => !r.outgoing && r.phase === 'offered')
   const listNotice = snap.catalog?.incoming?.req || snap.catalog?.remote?.id
   const message = snap.messages.at(-1)
-  const viewName = info.displays.find((d) => d.id === info.selected)?.name
+  const display = info.displays.find((d) => d.id === info.selected)
+  const viewName = display?.name
+  const choice =
+    display?.kind === 'screen'
+      ? displayChoice.safeParse({
+          id: display.id,
+          width: display.width,
+          height: display.height,
+          zoom: view.zoom,
+          touch:
+            handHeld && (pointing === 'safe' || pointing === 'direct' || pointing === 'trackpad')
+              ? pointing
+              : undefined,
+        })
+      : undefined
   const boardSet = info.displays[0]?.kind === 'board'
   const pageAt = boardSet ? info.displays.findIndex((d) => d.id === info.selected) : -1
   const [hiddenPage, hidePage] = useState('')
@@ -453,6 +513,43 @@ export function Session({
     resetView()
   }, [info.selected])
   useEffect(() => {
+    const preferred = initialScreen.current
+    if (
+      !preferred ||
+      host ||
+      fileOnly ||
+      demo ||
+      tv ||
+      phase !== 'ready' ||
+      snap.waitingFrame ||
+      info.paused ||
+      info.recoveringUntil ||
+      snap.switchingPath
+    )
+      return
+    const matching = info.displays.find(
+      (item) =>
+        item.kind === 'screen' &&
+        item.id === preferred.id &&
+        item.width === preferred.width &&
+        item.height === preferred.height,
+    )
+    if (!matching || merged) {
+      initialScreen.current = undefined
+      return
+    }
+    if (info.selected !== matching.id) {
+      if (!requestedScreen.current) {
+        requestedScreen.current = true
+        peer.requestScreen(matching.id)
+      } else initialScreen.current = undefined
+      return
+    }
+    initialScreen.current = undefined
+    setView((v) => ({ ...v, zoom: preferred.zoom, dx: 0, dy: 0 }))
+    if (handHeld && preferred.touch) setPointing(preferred.touch)
+  }, [info.selected, phase, snap.waitingFrame, info.recoveringUntil, info.paused, snap.switchingPath])
+  useEffect(() => {
     if (editing && panel !== 'game') setEditing(false)
   }, [panel])
   useEffect(() => {
@@ -474,13 +571,51 @@ export function Session({
       <span>{label}</span>
     </button>
   )
-  const zoom = (amount: number) => setView({ ...view, zoom: clamped(view.zoom + amount, 0.5, 4) })
+  const zoom = (amount: number) =>
+    setView((current) => {
+      const zoom = clamped(current.zoom + amount, 0.5, 4)
+      const ratio = zoom / current.zoom
+      return { ...current, zoom, dx: current.dx * ratio, dy: current.dy * ratio }
+    })
   const fit = (value: Settings['fit']) => setView({ ...view, fit: value, dx: 0, dy: 0, zoom: 1 })
   const localView = (on: boolean) => {
     keys.release()
     if (document.pointerLockElement) document.exitPointerLock()
     setLock(on)
   }
+  const mouseBar = handHeld || pointing === 'safe'
+  const quick = !mini &&
+    !host &&
+    !tv &&
+    !fileOnly &&
+    !merged &&
+    (!immersive || (pointing === 'safe' && control)) &&
+    !editing &&
+    !confirm &&
+    !touch &&
+    !pen &&
+    !info.paused &&
+    !info.recoveringUntil &&
+    phase === 'ready' &&
+    !snap.waitingFrame &&
+    !snap.switchingPath &&
+    pointing !== 'precision' &&
+    pointing !== 'look' && (
+      <ViewBar
+        keys={keys}
+        aim={aim}
+        notice={notice}
+        mobile={mouseBar}
+        pointing={pointing}
+        locked={locked}
+        canInput={grants.control}
+        view={view}
+        mode={() => (pointing === 'safe' ? togglePanel('input') : choosePointer('safe'))}
+        zoom={zoom}
+        fit={() => fit('contain')}
+        browse={() => localView(!locked)}
+      />
+    )
   const tools = (
     <>
       {!fileOnly && toolbar('view', '画面', <Settings2 size={18} />)}
@@ -720,6 +855,7 @@ export function Session({
           </div>
         </header>
       )}
+      {snap.desk?.pending && <DeskReview {...sessionProps} />}
       <div className="session-main">
         <div className="stage-column">
           {fileOnly ? (
@@ -746,6 +882,8 @@ export function Session({
               view={mini ? { fit: 'contain', dx: 0, dy: 0, zoom: 1 } : view}
               change={setView}
               pointing={pointing}
+              localPointer={localPointer}
+              aim={aim}
               speed={speed}
               pen={pen}
               locked={locked}
@@ -904,8 +1042,10 @@ export function Session({
               )}
             </Stage>
           )}
+          {mouseBar && quick}
           {!mini && (
             <footer className="session-toolbar">
+              {!mouseBar && quick}
               <div className="tools">{tools}</div>
               {!fileOnly && (
                 <IconButton
@@ -921,6 +1061,36 @@ export function Session({
               )}
             </footer>
           )}
+          {!window.star &&
+            !host &&
+            !tv &&
+            !mini &&
+            !panel &&
+            !fileOnly &&
+            !immersive &&
+            !merged &&
+            !editing &&
+            !pen &&
+            !confirm &&
+            !locked &&
+            !info.paused &&
+            phase === 'ready' &&
+            !snap.waitingFrame &&
+            (pocket || handHeld) && (
+              <PhoneDock
+                key={info.selected}
+                shell={shell}
+                stage={stage}
+                view={view}
+                change={setView}
+                release={() => keys.release()}
+                send={
+                  control && info.displays.find((d) => d.id === info.selected)?.textInput !== false
+                    ? (text) => peer.input({ t: 'text', value: text })
+                    : undefined
+                }
+              />
+            )}
         </div>
         {!mini && panel && !(panel === 'files' && fileOnly) && (
           <aside className={'tool-panel panel-' + panel}>
@@ -977,14 +1147,7 @@ export function Session({
                   keys={keys}
                   textInput={info.displays.find((d) => d.id === info.selected)?.textInput !== false}
                   pointing={pointing}
-                  setPointing={(v) => {
-                    if (v === 'precision') {
-                      setTouch(false)
-                      setPhysical(false)
-                      setEditing(false)
-                    }
-                    setPointing(v)
-                  }}
+                  setPointing={choosePointer}
                   unlock={() => {
                     if (document.pointerLockElement) document.exitPointerLock()
                   }}
@@ -1050,6 +1213,45 @@ export function Session({
                     </div>
                   )}
                   {merged && !host && <SplitPanel {...split} />}
+                  {!host && <ScreenFacts snap={snap} stage={stage} video={video} />}
+                  {!host && motionSwitch && (
+                    <Field
+                      label="稳定时尝试 60 帧"
+                      hint="保持当前分辨率和码率上限。网络或设备吃紧时自动降帧，关闭后最高 30 帧。"
+                    >
+                      <Switch
+                        label="稳定时尝试 60 帧"
+                        checked={requested.fps === 60}
+                        disabled={
+                          info.paused ||
+                          !!info.recoveringUntil ||
+                          snap.switchingPath ||
+                          snap.phase !== 'ready'
+                        }
+                        onChange={(v) => peer.setQuality({ ...requested, fps: v ? 60 : 30 })}
+                      />
+                    </Field>
+                  )}
+
+                  {!host &&
+                    !merged &&
+                    grants.control &&
+                    pointing === 'direct' &&
+                    (!handHeld || window.matchMedia('(any-pointer:fine)').matches) && (
+                      <Field
+                        label="高亮本地指针"
+                        hint="青色箭头跟随本机鼠标。画面里的系统指针随视频刷新，可能稍晚到达。"
+                      >
+                        <Switch
+                          label="高亮本地指针"
+                          checked={localPointer}
+                          onChange={(v) => {
+                            highlight(v)
+                            writeLocal('localPointer', v)
+                          }}
+                        />
+                      </Field>
+                    )}
                   <Segments
                     value={view.fit}
                     onChange={fit}
@@ -1143,6 +1345,9 @@ export function Session({
                           )}
                         </div>
                       )}
+                      {info.mobile && !fileOnly && (
+                        <Departure peer={peer} snap={snap} video={video} now={now} />
+                      )}
                       {traffic}
                       {info.mobile && (
                         <div className="hint-row">
@@ -1208,7 +1413,7 @@ export function Session({
                             : ''}
                         </p>
                       )}
-                      {peer.usingStream && stats.codec === 'H264' && !fileOnly && (
+                      {motionAvailable && !motionSwitch && (
                         <button
                           className="secondary"
                           disabled={info.paused || !!info.recoveringUntil || snap.phase !== 'ready'}
@@ -1272,7 +1477,8 @@ export function Session({
                           <p className="note">
                             {preferences.device.label} ·{' '}
                             {profile ? '已使用独立连接设置' : '正在使用默认设置'}
-                            。可单独记住画质、播放缓冲、适配方式、声音开关和指针速度。
+                            。可记住画质、播放缓冲、适配方式、声音开关和指针速度。
+                            {choice?.success && '下次在获准屏幕中匹配同一显示器，恢复缩放和触控偏好。'}
                           </p>
                           <button
                             className="secondary"
@@ -1286,6 +1492,7 @@ export function Session({
                                 fit: view.fit,
                                 cursorSpeed: speed,
                                 computerSound: volume > 0,
+                                ...(choice?.success ? { screen: choice.data } : {}),
                               })
                               if (saved !== false) notice('已为这台设备保存，下次连接自动应用')
                             }}
@@ -1330,6 +1537,10 @@ export function Session({
               )}
               {panel === 'more' && (
                 <div className="stack">
+                  <DesktopTools
+                    {...sessionProps}
+                    blocked={locked || !!pen || mini || editing || !!info.recoveringUntil}
+                  />
                   {snap.wake && <WakePanel {...sessionProps} local={local} devices={devices} />}
                   <div className="tool-list">
                     <button onClick={() => togglePanel('access')}>

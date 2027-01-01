@@ -1,3 +1,5 @@
+import { RouterWake } from './RouterWake'
+import { PocketUpdates } from './PocketUpdates'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   ArrowRight,
@@ -9,6 +11,7 @@ import {
   Link2,
   Monitor,
   Play,
+  Power,
   ScanLine,
   ShieldCheck,
   Smartphone,
@@ -35,7 +38,15 @@ import {
 import { ProfileEditor, ProfileSummary } from './ProfileEditor'
 import type { SessionDevice } from '../shared/book'
 import { DEVICE_ID, FINGERPRINT, SHORT_CODE, formatId, type Intent } from '../shared/protocol'
-import { bundledRoute, observePrivate, privateState, pocketPair, pocketReady } from '../client/pocket'
+import { wakeAddress, wakeMac } from '../shared/lan-wake'
+import {
+  pocketWake,
+  bundledRoute,
+  observePrivate,
+  privateState,
+  pocketPair,
+  pocketReady,
+} from '../client/pocket'
 import { usePocketPair } from './PocketPair'
 import { invitationText, readInvitation } from '../client/invite-image'
 import {
@@ -56,7 +67,7 @@ import { DevicesArt } from './art'
 import { WebInbox } from './WebInbox'
 import './pocket.css'
 
-export type Favorite = SessionDevice & { label: string; profile?: DeviceProfile }
+export type Favorite = SessionDevice & { label: string; wakeMac?: string; profile?: DeviceProfile }
 const key = 'pocket.book'
 function favorites() {
   const list = readLocal<unknown>(key, [])
@@ -82,6 +93,7 @@ function favorites() {
         id,
         fingerprint,
         label: brandName(label),
+        wakeMac: wakeAddress(origin) ? wakeMac(value.wakeMac) : undefined,
         profile: parsed.success ? parsed.data : undefined,
       })
     } catch {
@@ -99,6 +111,65 @@ function sameFavorite(item: Favorite, identity: SessionDevice) {
 }
 export function pocketFavorite(target: SessionDevice) {
   return favorites().find((item) => sameFavorite(item, target))
+}
+// Only explicit opt-in after a successful start may create a shortcut.
+// Construct the stored object field by field: the dial request can also carry a PIN.
+export function rememberApproved(target: SessionDevice, label: string): Favorite | undefined {
+  const { id, origin, fingerprint } = target
+  if (!DEVICE_ID.test(id) || validateOrigin(origin) !== origin) return
+  if (isLocalIp(new URL(origin).hostname) ? !FINGERPRINT.test(fingerprint) : !!fingerprint) return
+  const items = favorites()
+  const prior = items.find((item) => item.id === id && item.origin === origin)
+  if (prior) return sameFavorite(prior, target) ? prior : undefined
+  if (items.length >= 24) return
+  const item = { id, origin, fingerprint, label: brandName(label) || '电脑 ' + id.slice(-4) }
+  if (writeLocal(key, [item, ...items])) return item
+}
+
+function PairedConnect({
+  item,
+  busy,
+  connect,
+}: {
+  item: Favorite
+  busy: boolean
+  connect: () => void
+}) {
+  const [until, set] = useState(0)
+  useEffect(() => {
+    if (!item.fingerprint) return
+    let alive = true
+    const refresh = () => {
+      void pocketPair('pair-check', item)
+        .then((expiration) => {
+          if (alive) set(expiration)
+        })
+        .catch(() => {
+          if (alive) set(0)
+        })
+    }
+    refresh()
+    window.addEventListener('star-pocket-visible', refresh)
+    return () => {
+      alive = false
+      window.removeEventListener('star-pocket-visible', refresh)
+    }
+  }, [item])
+  if (until <= Date.now()) return null
+  return (
+    <button
+      type="button"
+      className="text-btn fast-apply"
+      disabled={busy}
+      aria-label={'向' + item.label + '免码申请'}
+      onClick={() => {
+        if (until <= Date.now()) return set(0)
+        connect()
+      }}
+    >
+      免码申请
+    </button>
+  )
 }
 export function changePocketProfile(identity: SessionDevice, profile?: DeviceProfile) {
   const items = favorites()
@@ -122,7 +193,13 @@ type Props = {
   notice: Notify
   practice: () => void
   television: () => void
-  join: (request: { dest: Destination; mode: Intent; name: string; returnId?: string }) => void
+  join: (request: {
+    dest: Destination
+    mode: Intent
+    name: string
+    returnId?: string
+    saveComputer?: boolean
+  }) => void
 }
 const blank = (): Destination => ({ origin: '', pin: '', id: '', fingerprint: '' })
 export function Pocket({
@@ -143,6 +220,7 @@ export function Pocket({
   const [mode, select] = useState<Intent>('control')
   const [pin, code] = useState('')
   const [saved, list] = useState(favorites)
+  const [keep, rememberAfter] = useState(false)
   const [editing, edit] = useState<Favorite>()
   const [deleting, remove] = useState<Favorite>()
   const [error, warn] = useState('')
@@ -158,7 +236,7 @@ export function Pocket({
   const mesh = trustedSite || (!!target && isMeshIp(new URL(dest.origin).hostname))
   const network = useSyncExternalStore(observePrivate, privateState)
   const waiting = mesh && bundledRoute(network) === 'waiting'
-  const pair = usePocketPair(dest, !!(ready && dest.fingerprint && known && !changed), notice)
+  const pair = usePocketPair(dest, !!(ready && dest.fingerprint && (known || keep) && !changed), notice)
   const store = (next: Favorite[]) => {
     if (!writeLocal(key, next)) {
       notice('本机存储空间不足，请先清理')
@@ -179,6 +257,7 @@ export function Pocket({
   useEffect(() => {
     scan.current++
     working(false)
+    rememberAfter(false)
     type('')
     warn('')
     code('')
@@ -225,7 +304,7 @@ export function Pocket({
       remember: pair.request,
     }
     code('')
-    join({ name: label, mode, dest: selected })
+    join({ name: label, mode, dest: selected, saveComputer: !!(keep && !known) })
   }
   async function forget(favorite: Favorite) {
     if (busy) return false
@@ -245,10 +324,29 @@ export function Pocket({
     if (!deleting || !(await forget(deleting))) return
     if (store(saved.filter((f) => f !== deleting))) remove(undefined)
   }
+  const wake = async () => {
+    if (!known || !known.wakeMac || busy || changed || !ready) return
+    const stored = pocketFavorite(known)
+    if (!stored || stored.wakeMac !== known.wakeMac) return notice('收藏信息已变化，请核对这台电脑')
+    const current = scan.current
+    working(true)
+    try {
+      const sent = await pocketWake(known.origin, known.wakeMac)
+      if (current === scan.current)
+        notice(sent ? '已发送一个局域网唤醒包。请等待电脑启动后再连接。' : '已取消唤醒')
+    } catch (e) {
+      if (current === scan.current) notice(reason(e))
+    } finally {
+      if (current === scan.current) working(false)
+    }
+  }
   const save = async () => {
     if (!editing || !brandName(editing.label)) return
     if (saved.length >= 24 && !known) return notice('最多可收藏 24 台设备')
+    const mac = wakeAddress(dest.origin) ? wakeMac(editing.wakeMac) : undefined
+    if (editing.wakeMac?.trim() && !mac) return notice('请检查电脑的网卡 MAC 地址，或留空关闭唤醒')
     const favorite = {
+      wakeMac: mac,
       id: dest.id,
       origin: dest.origin,
       fingerprint: dest.fingerprint,
@@ -268,6 +366,7 @@ export function Pocket({
       origin: dest.origin,
       fingerprint: dest.fingerprint,
       label: known?.label || '电脑 ' + dest.id.slice(-4),
+      wakeMac: changed ? undefined : known?.wakeMac,
       profile: changed ? undefined : known?.profile,
     })
   return (
@@ -286,9 +385,67 @@ export function Pocket({
           </div>
         </header>
         {troubleshooting}
+        <PocketUpdates disabled={busy || camera || !ready} banner />
         <WebInbox notice={notice} />
+        <TravelList
+          name={info.settings.name}
+          join={join}
+          notice={notice}
+          busy={busy || !ready || camera}
+        />
+        {!target && saved.length > 0 && (
+          <section className="pocket-book">
+            <h3>收藏的设备</h3>
+            <small className="note">有效外出授权请点上方「重新连接」。免码申请仍需电脑端确认。</small>
+            {saved.map((item) => (
+              <div key={item.id + item.origin} className="card inline">
+                <button
+                  className="pocket-row"
+                  onClick={() =>
+                    load({ id: item.id, origin: item.origin, fingerprint: item.fingerprint, pin: '' })
+                  }
+                >
+                  <span className="mini-icon">
+                    <Monitor size={18} />
+                  </span>
+                  <span>
+                    <strong>{item.label}</strong>
+                    <small>
+                      {formatId(item.id)} · {new URL(item.origin).host}
+                    </small>
+                  </span>
+                  <ChevronRight size={16} />
+                </button>
+                {ready && item.fingerprint && (
+                  <PairedConnect
+                    item={item}
+                    busy={busy || camera}
+                    connect={() => {
+                      const label = brandName(name)
+                      if (!label) return notice('请填写这台手机的名称')
+                      if (
+                        isMeshIp(new URL(item.origin).hostname) &&
+                        bundledRoute(network) === 'waiting'
+                      )
+                        return notice('请先连接原来的专网')
+                      if (!pocketFavorite(item)) return notice('收藏信息已变化，请重新核对设备')
+                      const { id, origin, fingerprint } = item
+                      join({
+                        name: label,
+                        mode: item.profile?.mode || 'control',
+                        dest: { id, origin, fingerprint, pin: '', pairId: 'local' },
+                      })
+                    }}
+                  />
+                )}
+                <IconButton title={'移除收藏 ' + item.label} onClick={() => remove(item)}>
+                  <Trash2 size={16} />
+                </IconButton>
+              </div>
+            ))}
+          </section>
+        )}
         <PrivatePhone busy={busy || !ready || camera} />
-        <TravelList name={info.settings.name} join={join} notice={notice} />
         {!target && !network && <CellGuide ready={ready} />}
         {!target ? (
           <section className="card pocket-connect">
@@ -416,6 +573,24 @@ export function Pocket({
                 {changed ? '核对并重新收藏' : known ? '编辑收藏' : '收藏这台设备'}
               </button>
             </div>
+            {!changed && known?.wakeMac && (
+              <div className="stack">
+                <button
+                  className="secondary"
+                  type="button"
+                  disabled={!ready || busy || camera}
+                  onClick={() => void wake()}
+                >
+                  <Power size={16} />
+                  局域网唤醒
+                </button>
+                <small className="note">
+                  直接唤醒限同一局域网。在外可用已授权的家中电脑代发，或通过 VPN
+                  登录支持唤醒的路由器。唤醒不会自动登录 Windows。
+                </small>
+                <RouterWake />
+              </div>
+            )}
             {(dest.fingerprint || trustedSite) && !changed && (
               <PhonePath
                 key={dest.origin + dest.id + dest.fingerprint}
@@ -434,6 +609,14 @@ export function Pocket({
               <Modes value={mode} onChange={select} />
             </div>
             {!changed && known?.profile && <ProfileSummary value={known.profile} />}
+            {!known && saved.length < 24 && (
+              <Field
+                label="记住这台电脑"
+                hint="连接成功后保存在本机，不保存验证码。异地重连需另开外出访问。"
+              >
+                <Switch label="记住这台电脑" checked={keep} onChange={rememberAfter} />
+              </Field>
+            )}
             {pair.panel}
             {pair.paired ? null : dest.pin ? (
               <div className="hint-row">
@@ -478,35 +661,7 @@ export function Pocket({
             正在载入本机连接组件…
           </p>
         )}
-        {!target && saved.length > 0 && (
-          <section className="pocket-book">
-            <h3>收藏的设备</h3>
-            {saved.map((item) => (
-              <div key={item.id + item.origin} className="card inline">
-                <button
-                  className="pocket-row"
-                  onClick={() =>
-                    load({ id: item.id, origin: item.origin, fingerprint: item.fingerprint, pin: '' })
-                  }
-                >
-                  <span className="mini-icon">
-                    <Monitor size={18} />
-                  </span>
-                  <span>
-                    <strong>{item.label}</strong>
-                    <small>
-                      {formatId(item.id)} · {new URL(item.origin).host}
-                    </small>
-                  </span>
-                  <ChevronRight size={16} />
-                </button>
-                <IconButton title={'移除收藏 ' + item.label} onClick={() => remove(item)}>
-                  <Trash2 size={16} />
-                </IconButton>
-              </div>
-            ))}
-          </section>
-        )}
+
         {!target && (
           <button className="pocket-demo" onClick={practice}>
             <span className="mini-icon">
@@ -519,6 +674,7 @@ export function Pocket({
             <ChevronRight size={17} />
           </button>
         )}
+        <PocketUpdates disabled={busy || camera || !ready} />
         <footer>
           {network ? '星渡专网' : '星渡远程'} · Android 预览版 {info.version}
         </footer>
@@ -553,9 +709,30 @@ export function Pocket({
               />
             </label>
             <p className="note">
-              本机只保存设备码、地址、备注、证书指纹和你选定的偏好。配对需另行申请。
+              本机保存设备码、地址、备注、证书指纹和你选定的偏好。配对需另行申请。
               {changed && '更新指纹会移除旧配对与原有偏好。'}
             </p>
+            {wakeAddress(dest.origin) && (
+              <details className="pocket-route" open={!!known?.wakeMac}>
+                <summary>局域网唤醒设置</summary>
+                <label>
+                  网卡 MAC 地址
+                  <input
+                    maxLength={17}
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="02:AB:CD:12:34:56"
+                    value={editing.wakeMac || ''}
+                    onChange={(e) => edit({ ...editing, wakeMac: e.target.value })}
+                  />
+                </label>
+                <small>
+                  填写电脑支持网络唤醒的网卡地址，留空关闭。地址仅保存在本机。连接到同一 Wi-Fi
+                  后，在设备页点「局域网唤醒」并确认。
+                </small>
+              </details>
+            )}
             <Field label="使用独立连接设置">
               <Switch
                 label="使用独立连接设置"
@@ -595,7 +772,10 @@ export function Pocket({
       {deleting && (
         <Modal title="移除收藏" onClose={() => remove(undefined)}>
           <div className="stack">
-            <p>从本机移除“{deleting.label}”的地址、指纹、独立设置和配对记录。下次需要重新载入邀请。</p>
+            <p>
+              从本机移除“{deleting.label}
+              ”的地址、指纹、独立设置和配对记录。有效的外出授权需在外出访问列表中单独移除。
+            </p>
             <button className="danger" disabled={busy} onClick={() => void clearFavorite()}>
               确认移除
             </button>

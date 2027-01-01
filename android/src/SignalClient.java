@@ -305,7 +305,14 @@ final class SignalClient implements AutoCloseable {
                 @Override public void onMessage(ByteBuffer raw) { finish(true, "对方信令格式不正确"); }
                 @Override public void onClose(int code, String reason, boolean remote) {
                     socketClosed.countDown();
-                    finish(false, "连接已断开，请检查对方的共享状态");
+                    // Match the browser: a peer's explicit policy or protocol
+                    // decision is final. A route failure or service restart
+                    // remains recoverable within the original time limit.
+                    boolean refused = remote && site.getPort()==43826 && privateHost(site.getHost())
+                            && (code==1002 || code==1003 || code==1007 || code==1008
+                            || code==1009 || code==1010 || code==1015);
+                    finish(refused, refused ? "专网连接被拒绝，请检查电脑共享状态和两端版本"
+                            : "连接已断开，请检查对方的共享状态");
                 }
                 @Override public void onError(Exception issue) {
                     boolean trust = trustFailure(issue, true);

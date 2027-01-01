@@ -6,6 +6,7 @@ for raw in ["http://remote.example.org", "https://user@example.org", "https://ex
     precondition(Destination(raw) == nil)
 }
 
+precondition(Destination("https://office.example:43826/#id=123456789&key=12345678")?.serverOnly == "https://office.example:43826/")
 let expiry = Date(timeIntervalSince1970: 1800000000)
 let profile = try PropertyListSerialization.data(fromPropertyList: ["ExpirationDate": expiry], format: .xml, options: 0)
 precondition(ProfileExpiry.read(Data([0xff]) + profile + Data([0xff])) == expiry)

@@ -13,6 +13,10 @@ export function privateManifest(source) {
     .replace('android:name=".PocketActivity"', 'android:name="app.starferry.pocket.PocketActivity"')
     .replace('android:minSdkVersion="28"', 'android:minSdkVersion="34"')
     .replace(
+      'android:authorities="app.starferry.pocket.updates"',
+      'android:authorities="app.starferry.home.updates"',
+    )
+    .replace(
       '<application android:label="@string/app_name"',
       '<application android:extractNativeLibs="true" android:label="星渡专网"',
     )

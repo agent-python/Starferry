@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
 import { randomBytes } from 'node:crypto'
+import { TravelLease } from '../src/service/travel'
 import { PairingRoom, type Channel } from '../src/service/room'
 import {
   expiryText,
@@ -150,6 +151,19 @@ async function allowed(keepAwake?: boolean) {
   const stored = { type: 'travelSaved', id: device.id, ok: true }
   return { ...f, id, device, answer, stored, original, rejoin: { ...request, returnTo: device.id } }
 }
+test('The main-process wake reference only exists for a saved, still valid travel control grant', async (t) => {
+  const f = await allowed()
+  t.after(() => f.room.dispose())
+  const { room, stored, phone, device } = f
+  const expiry = room.travel!.expires
+  assert.ok(room.travel!.control)
+  assert.equal(room.wakeGrant, undefined)
+  phone.send(stored)
+  phone.send({ type: 'leave' })
+  assert.deepEqual(room.wakeGrant, { id: device.id, expires: expiry })
+  f.drift(3600000)
+  assert.equal(room.wakeGrant, undefined)
+})
 test('private mobile return requires a single-use proof, same phone network identity and same display', async (t) => {
   const { room, phone, bind, stored, original, rejoin, id, answer } = await allowed()
   t.after(() => room.dispose())
@@ -987,4 +1001,448 @@ test('one day requires a new phone and a local duration choice; lease does not r
   const local = new Date(2026, 11, 30, 15, 5, 0).getTime()
   assert.equal(expiryText(local + 60 * 60 * 1000, local), '今天 16:05')
   assert.equal(expiryText(local + 12 * 60 * 60 * 1000, local), '明天 03:05')
+})
+
+test('等待续接的回复丢失时只用原申请的独立回执补救一次，不重放验证码', async (t) => {
+  const { room, request, advance } = fixture()
+  const code = room.credentials.secret
+  const sent: string[][] = []
+  const wires: WireListener[] = []
+  const events: ServerMessage[] = []
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
+  const link = new ViewerLink(
+    { ...request, code, holdRequest: true },
+    (listener) => {
+      const index = wires.push(listener) - 1
+      const lines: string[] = []
+      sent.push(lines)
+      const c: Channel = {
+        source,
+        send: (msg) => {
+          // The first rotated token is lost even though the host processed it.
+          if (index !== 1) queueMicrotask(() => listener.message(JSON.stringify(msg)))
+        },
+        close() {},
+      }
+      queueMicrotask(() => listener.opened())
+      return {
+        send: (s) => {
+          lines.push(s)
+          room.receive(c, s)
+        },
+        close: () => room.detach(c),
+      }
+    },
+    (event) => events.push(event),
+    undefined,
+    'https://100.75.6.4:43826',
+  )
+  t.after(() => {
+    link.close()
+    room.dispose()
+  })
+  await flush()
+  const first = room.pending!
+  assert.ok(first)
+  for (const i of [0, 1]) {
+    wires[i].closed('切网')
+    advance(1300)
+    link.networkChanged()
+    await flush()
+    assert.equal(events.at(-1)?.type, 'waiting')
+    assert.equal(room.pending?.id, first.id)
+    assert.equal(room.pending?.until, first.until)
+    assert.equal(room.pending?.recoveringUntil, undefined)
+  }
+  assert.equal(sent.length, 3)
+  assert.equal(JSON.parse(sent[1][0]).receipt, undefined)
+  const retry = JSON.parse(sent[2][0])
+  assert.ok(retry.receipt && retry.receipt !== retry.token)
+  assert.equal(retry.token, JSON.parse(sent[1][0]).token)
+  assert.ok(!JSON.stringify(sent.slice(1)).includes(code))
+  assert.ok(!JSON.stringify(events).includes(retry.receipt))
+  room.command(
+    {
+      type: 'decide',
+      approval: {
+        id: first.id,
+        selected: screen.id,
+        displays: [screen.id],
+        grants: all,
+      },
+    },
+    [screen],
+  )
+  await flush()
+  assert.equal(events.at(-1)?.type, 'start')
+})
+
+test('等待回执不能跨设备、越过确认、重复使用、延长窗口或替换已应答的通道', () => {
+  for (const reason of ['retry', 'answered', 'timeout', 'approved', 'declined', 'cancel']) {
+    const { room, bind, phone, request, advance } = fixture()
+    phone.send({ ...request, holdRequest: true, code: room.credentials.secret })
+    const m = phone.last()
+    assert.ok(m?.type === 'waiting' && m.hold && m.holdReceipt)
+    const { id, token } = m.hold
+    const go = { type: 'continueRequest', id, target: hostId, token }
+    const rotated = bind()
+    rotated.send(go)
+    assert.equal(rotated.last()?.type, 'waiting')
+    const recover = { ...go, receipt: m.holdReceipt }
+    for (const [ip, packet] of [
+      ['100.99.0.1', recover],
+      [source, { ...recover, id: '0'.repeat(32) }],
+      [source, { ...recover, target: '888888888' }],
+      [source, { ...recover, receipt: 'x'.repeat(43) }],
+      [source, go],
+    ] as const) {
+      const invalid = bind(ip)
+      invalid.send(packet)
+      assert.equal(invalid.last()?.type, 'end')
+      assert.equal(rotated.closed, false)
+    }
+    if (reason === 'answered') rotated.send({ type: 'heartbeat', id, seq: 1 })
+    if (reason === 'timeout') advance(12500)
+    if (reason === 'approved')
+      room.command(
+        {
+          type: 'decide',
+          approval: {
+            id,
+            selected: screen.id,
+            displays: [screen.id],
+            grants: all,
+          },
+        },
+        [screen],
+      )
+    if (reason === 'declined') room.command({ type: 'decline', id })
+    if (reason === 'cancel') rotated.send({ type: 'leave' })
+    if (reason === 'retry') {
+      const ok = bind()
+      ok.send(recover)
+      assert.equal(ok.last()?.type, 'waiting')
+      assert.equal(rotated.closed, true)
+    }
+    const late = bind()
+    late.send(recover)
+    assert.equal(late.last()?.type, 'end')
+    assert.equal(Boolean(room.active), reason === 'approved')
+    room.dispose()
+  }
+})
+
+test('前一条手机连接半开时在原地等候释放，随后在新通道重新验签，绝不替换仍在用的电脑会话', async (t) => {
+  for (const reason of [
+    'close',
+    'leave',
+    'active',
+    'wrong',
+    'cancel',
+    'expire',
+    'pause',
+    'stop',
+    'offline',
+    'legacy',
+  ]) {
+    const { room, phone, stored, rejoin, answer, advance, id, bind } = await allowed()
+    t.after(() => room.dispose())
+    phone.send(stored)
+    const expiry = room.travel!.expires
+    const newcomer = bind(reason === 'wrong' ? '100.65.3.5' : source)
+    const request = { ...rejoin, ...(reason === 'legacy' ? {} : { waitForRelease: true }) }
+    newcomer.send(request)
+    assert.equal(room.owns(phone.c), true)
+    assert.equal(room.owns(newcomer.c), false)
+    assert.equal(room.active?.id, id)
+    assert.equal(phone.closed, false)
+    const m = newcomer.last()
+    if (reason === 'legacy' || reason === 'wrong') {
+      assert.equal(m?.type, 'end')
+      continue
+    }
+    assert.ok(m?.type === 'waiting' && m.previous && !m.hold)
+    assert.ok(m.until <= expiry)
+    const duplicate = bind()
+    duplicate.send(request)
+    assert.equal(duplicate.last()?.type, 'end')
+    assert.equal(newcomer.closed, false)
+    assert.equal(room.active?.id, id)
+    if (reason === 'cancel') room.detach(newcomer.c)
+    if (reason === 'expire') advance(25001)
+    if (reason === 'pause') room.command({ type: 'pause', id, paused: true })
+    if (reason === 'stop') room.command({ type: 'stop', id })
+    if (reason === 'offline') room.checkMobileHost(true)
+    if (reason === 'active') {
+      advance(3500)
+      phone.send({ type: 'heartbeat', id, seq: 88 })
+      assert.equal(phone.last()?.type, 'alive')
+      assert.equal(phone.closed, false)
+      assert.equal(room.owns(phone.c), true)
+    }
+    if (reason === 'leave') phone.send({ type: 'leave' })
+    else room.detach(phone.c)
+    const q = newcomer.last()
+    if (reason === 'close' || reason === 'leave') {
+      assert.ok(q?.type === 'travelChallenge')
+      assert.equal(room.authorized, undefined)
+      assert.equal(room.owns(newcomer.c), false)
+      newcomer.send(await answer(q))
+      const start = newcomer.last()
+      assert.ok(start?.type === 'start' && start.info.travel?.returning)
+      assert.equal(start.info.travel.expires, expiry)
+      assert.notEqual(start.info.id, id)
+      assert.equal(room.owns(newcomer.c), true)
+    } else
+      assert.ok(
+        !newcomer.events.some((v) => v.type === 'travelChallenge' || v.type === 'start'),
+        reason,
+      )
+  }
+})
+
+test('手机等待上一条连接释放不会重复拨号或延长 25 秒截止时间', async (t) => {
+  const { room, rejoin, answer } = await allowed()
+  t.after(() => room.dispose())
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 30000 })
+  const wires: WireListener[] = [],
+    messages: ServerMessage[] = [],
+    sent: string[] = []
+  const link = new ViewerLink(
+    rejoin,
+    (events) => {
+      wires.push(events)
+      return { send: (v) => sent.push(v), close() {} }
+    },
+    (m) => messages.push(m),
+    undefined,
+    'https://100.75.6.4:43826',
+    { prove: answer },
+  )
+  t.after(() => link.close())
+  wires[0].opened()
+  assert.equal(JSON.parse(sent[0]).waitForRelease, true)
+  wires[0].message(JSON.stringify({ type: 'waiting', previous: true, until: 9999999 }))
+  const waiting = messages.at(-1)
+  assert.ok(waiting?.type === 'waiting' && waiting.previous && waiting.until === 55000)
+  t.mock.timers.tick(20000)
+  assert.equal(wires.length, 1)
+  assert.equal(sent.length, 1)
+  t.mock.timers.tick(5000)
+  assert.equal(messages.at(-1)?.type, 'end')
+  assert.equal(wires.length, 1)
+})
+
+test('手机时钟快慢一天仍按电脑给出的剩余时长保存授权，电脑的截止时间不变', async (t) => {
+  const { phone, room, stored, original, advance } = await allowed()
+  t.after(() => room.dispose())
+  const packet = phone.last()
+  assert.ok(packet?.type === 'start' && packet.info.travel)
+  const deadline = room.travel!.expires
+  phone.send(stored)
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+  for (const diff of [-86400000, 86400000]) {
+    for (const modern of [false, true]) {
+      const saved: number[] = [],
+        events: ServerMessage[] = []
+      const wires: WireListener[] = []
+      const target = structuredClone(packet)
+      target.info.travel!.expires += diff
+      target.info.since += diff
+      if (modern) Object.assign(target.info.travel!, { remainingMs: 3540000 })
+      else Reflect.deleteProperty(target.info.travel!, 'remainingMs')
+      const link = new ViewerLink(
+        original,
+        (events) => {
+          wires.push(events)
+          return { send() {}, close() {} }
+        },
+        (e) => events.push(e),
+        undefined,
+        'https://100.78.6.8:43826',
+        {
+          save: async (info) => {
+            saved.push(info.travel!.expires)
+            return true
+          },
+        },
+      )
+      t.after(() => link.close())
+      wires[0].opened()
+      wires[0].message(JSON.stringify(target))
+      const remaining = modern ? 3540000 : 3600000
+      assert.equal(saved[0], now + remaining)
+      const start = events[0]
+      assert.ok(start?.type === 'start' && start.info.travel?.expires === saved[0])
+      assert.equal(room.travel!.expires, deadline)
+      link.close()
+    }
+  }
+  advance(3600000)
+  assert.equal(room.authorized, undefined)
+  assert.equal(room.travel, undefined)
+})
+
+test('扫码后第一条等待消息丢失也只发送一次邀请码，恢复前不能批准，不会合并不同申请', async (t) => {
+  const { room, request, advance } = fixture()
+  const code = room.credentials.secret
+  const sent: string[][] = [],
+    wires: WireListener[] = [],
+    events: ServerMessage[] = []
+  const flush = () => new Promise<void>((done) => setImmediate(done))
+  const link = new ViewerLink(
+    { ...request, code, holdRequest: true },
+    (listener) => {
+      const index = wires.push(listener) - 1
+      const lines: string[] = []
+      sent.push(lines)
+      const ch: Channel = {
+        source,
+        send: (m) => {
+          if (index !== 0) queueMicrotask(() => listener.message(JSON.stringify(m)))
+        },
+        close() {},
+      }
+      queueMicrotask(() => listener.opened())
+      return {
+        send: (raw) => {
+          lines.push(raw)
+          room.receive(ch, raw)
+        },
+        close: () => room.detach(ch),
+      }
+    },
+    (m) => events.push(m),
+    undefined,
+    'https://100.78.90.12:43826',
+  )
+  t.after(() => {
+    link.close()
+    room.dispose()
+  })
+  await flush()
+  const original = room.pending!
+  assert.ok(original)
+  const grant = { id: original.id, selected: screen.id, displays: [screen.id], grants: all }
+  wires[0].closed('丢失首条回复')
+  assert.throws(() => room.command({ type: 'decide', approval: grant }, [screen]))
+  advance(2100)
+  link.networkChanged()
+  await flush()
+  assert.equal(events.at(-1)?.type, 'waiting')
+  assert.equal(room.pending?.id, original.id)
+  assert.equal(room.pending?.until, original.until)
+  assert.equal(room.pending?.recoveringUntil, undefined)
+  assert.equal(sent.length, 2)
+  const join = JSON.parse(sent[0][0]),
+    lookup = JSON.parse(sent[1][0])
+  assert.equal(join.code, code)
+  assert.match(join.waitKey, /^[a-zA-Z0-9_-]{43}$/)
+  assert.deepEqual(lookup, { type: 'recoverRequest', target: hostId, token: join.waitKey })
+  assert.equal(JSON.stringify(events).includes(join.waitKey), false)
+  assert.equal(JSON.stringify(room.pending).includes(join.waitKey), false)
+  room.command({ type: 'decide', approval: grant }, [screen])
+  await flush()
+  assert.equal(events.at(-1)?.type, 'start')
+  assert.ok(!JSON.stringify(sent.slice(1)).includes(code))
+})
+
+test('首条补救消息仅用于刚通过校验且尚未收到回应的专网手机申请', () => {
+  for (const reason of [
+    'expired',
+    'other',
+    'wrong',
+    'answer',
+    'decline',
+    'active',
+    'reused',
+    'legacy',
+    'lan',
+    'rotate',
+    'cancel',
+  ]) {
+    const { room, request, bind, phone, advance } = fixture({ mobile: reason !== 'lan' })
+    const waitKey = randomBytes(32).toString('base64url')
+    phone.send({
+      ...request,
+      code: room.credentials.secret,
+      holdRequest: true,
+      ...(reason === 'legacy' ? {} : { waitKey }),
+    })
+    const id = room.pending!.id
+    if (reason === 'expired') advance(25001)
+    if (reason === 'answer') phone.send({ type: 'heartbeat', id, seq: 1 })
+    if (reason === 'active')
+      room.command(
+        { type: 'decide', approval: { id, selected: screen.id, displays: [screen.id], grants: all } },
+        [screen],
+      )
+    if (reason === 'decline') room.command({ type: 'decline', id })
+    if (reason === 'rotate') room.rotate()
+    if (reason === 'cancel') phone.send({ type: 'leave' })
+    const restore = {
+      type: 'recoverRequest',
+      target: hostId,
+      token: reason === 'wrong' ? 'x'.repeat(43) : waitKey,
+    }
+    if (reason === 'reused') {
+      const ok = bind()
+      ok.send(restore)
+      assert.equal(ok.last()?.type, 'waiting')
+      assert.equal(phone.closed, true)
+    }
+    const attempt = bind(reason === 'other' ? '100.64.9.9' : source)
+    attempt.send(restore)
+    assert.equal(attempt.last()?.type, 'end', reason)
+    assert.equal(!!room.active, reason === 'active')
+    room.dispose()
+  }
+})
+
+test('owner standby retains only the original phone and remaining time after restart', async (t) => {
+  const a = await allowed()
+  t.after(() => a.room.dispose())
+  assert.throws(() => a.room.standbyCheckpoint())
+  a.phone.send(a.stored)
+  a.phone.send({ type: 'leave' })
+  const record = a.room.standbyCheckpoint()
+  const now = record.savedAt + 120000
+  const lease = TravelLease.restore(JSON.parse(JSON.stringify(record)), hostId, now)
+  assert.equal(lease.expires, record.expires)
+  assert.throws(() => TravelLease.restore(record, '123456789', now))
+  assert.throws(() => TravelLease.restore(record, hostId, record.savedAt - 1))
+  assert.throws(() => TravelLease.restore(record, hostId, record.expires))
+  assert.throws(() => TravelLease.restore({ ...record, source: '192.168.1.1' }, hostId, now))
+  assert.throws(() => TravelLease.restore({ ...record, expires: now + 86400000 }, hostId, now))
+  assert.throws(() => lease.check({ ...screen, width: 1 }, now))
+  const b = fixture()
+  t.after(() => b.room.dispose())
+  b.room.restoreStandby(lease)
+  assert.equal(b.room.credentials.pin, '')
+  assert.throws(() => b.room.restoreStandby(lease))
+  const wrong = b.bind('100.76.8.33')
+  wrong.send(a.rejoin)
+  assert.ok(wrong.closed)
+  const phone = b.bind()
+  phone.send(a.rejoin)
+  const q = phone.last()
+  assert.ok(q?.type === 'travelChallenge')
+  phone.send(await a.answer(q))
+  const result = phone.last()
+  assert.ok(result?.type === 'start' && result.info.travel?.returning)
+  assert.deepEqual(result.info.grants, {
+    control: true,
+    clipboard: false,
+    files: false,
+    systemAudio: false,
+    record: false,
+    voice: false,
+  })
+  assert.equal(result.info.travel.expires, record.expires)
+  b.room.end('撤销')
+  assert.equal(b.room.travel, undefined)
+  const lan = fixture({ mobile: false })
+  t.after(() => lan.room.dispose())
+  assert.throws(() => lan.room.restoreStandby(lease))
 })

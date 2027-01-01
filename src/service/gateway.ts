@@ -189,7 +189,12 @@ export async function listen(config: GatewayConfig) {
     void serve(root, req, res, web, relayToken)
   })
   const guests = new Map<string, { socket: WebSocket; host: WebSocket }>()
-  const alive = new WeakSet<WebSocket>()
+  // A private phone has 25 s for the whole return, including proof and
+  // the display check. A single 12 s heartbeat could leave a vanished peer
+  // occupying 24 s of that budget. Keep 12 s of tolerance after a ping, but
+  // start probing within 3 s. A new caller cannot force an active peer out.
+  const maxMissed = config.privateEntry ? 4 : 1
+  const outstanding = new WeakMap<WebSocket, number>()
   let closed = false
   let closing: Promise<void> | undefined
   let origin = publicOrigin || ''
@@ -199,14 +204,15 @@ export async function listen(config: GatewayConfig) {
   }, 1000)
   const heartbeat = setInterval(() => {
     for (const s of wss.clients) {
-      if (!alive.has(s)) {
+      const missed = outstanding.get(s) ?? 0
+      if (missed >= maxMissed) {
         s.terminate()
         continue
       }
-      alive.delete(s)
+      outstanding.set(s, missed + 1)
       if (s.readyState === WebSocket.OPEN) s.ping()
     }
-  }, 12_000)
+  }, 12_000 / maxMissed)
   function registerHost(s: WebSocket, id: string) {
     if (hosts.has(id) || web?.resolve(id)) return reject(s, '设备码已在线')
     if (config.monitor && !config.monitor.admit('hosts', hosts.size))
@@ -323,9 +329,8 @@ export async function listen(config: GatewayConfig) {
     )
       return fail()
     wss.handleUpgrade(req, socket, head, (s) => {
-      alive.add(s)
       s.on('error', () => s.terminate())
-      s.on('pong', () => alive.add(s))
+      s.on('pong', () => outstanding.delete(s))
       if (isOwner) registerHost(s, id)
       else if (web && url === '/v1/web-host') web.register(s, (msg) => write(s, msg))
       else viewer(s, source)

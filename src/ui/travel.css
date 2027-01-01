@@ -120,6 +120,20 @@
     display: none;
   }
   .travel-entry .primary {
-    font-size: 13px;
+    font-size: 14px;
+    flex-basis: 100%;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .travel-entry > div:first-child {
+    flex-basis: calc(100% - 56px);
+  }
+  .travel-entry + .travel-entry {
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .travel-entry small {
+    gap: 5px;
+    line-height: 1.5;
   }
 }

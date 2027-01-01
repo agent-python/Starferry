@@ -1,0 +1,72 @@
+.desk-tools {
+  display: grid;
+  gap: 10px;
+  background: var(--wash);
+  border-radius: 13px;
+  padding: 13px;
+  overflow-wrap: anywhere;
+}
+.desk-tools h4,
+.desk-tools .window-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.desk-tools .window-buttons .secondary {
+  flex: 1 1 0;
+  padding: 7px 3px;
+  font-size: 12px;
+  gap: 3px;
+  min-width: 0;
+}
+.desk-tools small {
+  line-height: 1.5;
+  color: var(--muted);
+}
+.desk-warning {
+  display: grid;
+  gap: 10px;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.desk-review {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 11px max(15px, env(safe-area-inset-right)) 11px max(15px, env(safe-area-inset-left));
+  gap: 9px;
+  color: #f6f8ff;
+  background: #273754;
+  border-bottom: 1px solid #ffffff24;
+  z-index: 16;
+}
+.desk-review strong {
+  font-size: 14px;
+}
+.desk-review small {
+  display: block;
+  font-size: 12px;
+  color: #d8e2f2;
+  line-height: 1.55;
+}
+.desk-review .inline {
+  margin-left: auto;
+}
+.desk-review button {
+  min-height: 36px;
+  font-size: 13px;
+  padding-inline: 12px;
+}
+@media (max-height: 450px) {
+  .desk-review {
+    padding-block: 5px;
+    gap: 5px;
+  }
+  .desk-review small {
+    display: inline;
+    margin-left: 6px;
+  }
+}

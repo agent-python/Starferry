@@ -255,6 +255,7 @@ export function Modal({
   wide = false,
   icon,
   dismiss = true,
+  plainBackdrop = false,
 }: {
   title: string
   onClose: () => void
@@ -262,6 +263,7 @@ export function Modal({
   wide?: boolean
   icon?: ReactNode
   dismiss?: boolean
+  plainBackdrop?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -278,6 +280,7 @@ export function Modal({
     <dialog
       ref={ref}
       className={'modal ' + (wide ? 'wide' : '')}
+      data-plain-backdrop={plainBackdrop || undefined}
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault()

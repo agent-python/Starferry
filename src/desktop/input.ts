@@ -134,6 +134,18 @@ export class Controls {
     private dryRun = false,
     private mac?: () => MacContext,
   ) {}
+  get ready() {
+    const p = this.pipe
+    return (
+      !!p &&
+      !!p.pid &&
+      !p.killed &&
+      p.exitCode === null &&
+      p.stdin.writable &&
+      p.stdin.writableLength <= 16384 &&
+      (!this.blockedAt || Date.now() - this.blockedAt > 8000)
+    )
+  }
   private get endLine() {
     return this.mac ? '{"t":"reset"}\n' : 'R\n'
   }

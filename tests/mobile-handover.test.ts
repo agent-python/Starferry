@@ -195,3 +195,228 @@ test('首次连接遇到同一身份的重启时只在恢复后重试，绝不�
     ['join'],
   )
 })
+
+test('切网时原线路仍在连接，迟到的打开通知不能触发申请，新线路就绪后接续', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 93000 })
+  tell({ type: 'private-route', raw: '41' })
+  const { first, id, events, opens } = await setup()
+  t.after(() => first.close())
+  tell({ type: 'private-route', raw: '0' })
+  tell({ type: 'open', id })
+  first.send('obsolete')
+  assert.deepEqual(
+    commands.filter((m) => m.type === 'send'),
+    [],
+  )
+  assert.equal(commands.filter((m) => m.type === 'close' && m.id === id).length, 1)
+  t.mock.timers.tick(900)
+  await advance()
+  assert.equal(opens().length, 1)
+  tell({ type: 'private-route', raw: '53' })
+  await advance()
+  assert.equal(opens().length, 2)
+  tell({ type: 'open', id })
+  tell({ type: 'closed', id })
+  tell({ type: 'open', id: opens()[1].id })
+  first.send('join')
+  t.mock.timers.tick(25000)
+  assert.deepEqual(events, ['attempt:2', 'open'])
+  assert.deepEqual(
+    commands.filter((m) => m.type === 'send').map((m) => m.raw),
+    ['join'],
+  )
+})
+
+test('切网丢失底层网络后，保留剩余拨号机会给蜂窝网络，不跟随无关系统 VPN', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 150000 })
+  const { events, first, id, opens } = await setup()
+  t.after(() => first.close())
+  tell({ type: 'private-route', raw: '41' })
+  tell({ type: 'private-route', raw: '0' })
+  tell({ type: 'closed', id, message: 'handover' })
+  t.mock.timers.tick(800)
+  await advance()
+  assert.equal(opens().length, 1, 'lost route must not burn a retry')
+  tell({ type: 'route', raw: '39' })
+  t.mock.timers.tick(5600)
+  await advance()
+  assert.equal(opens().length, 1)
+  tell({ type: 'private-route', raw: '21' })
+  assert.equal(opens().length, 1)
+  tell({ type: 'private-route', raw: '53' })
+  await advance()
+  assert.equal(opens().length, 2)
+  tell({ type: 'open', id: opens()[1].id })
+  first.send('join')
+  t.mock.timers.tick(30000)
+  assert.deepEqual(events, ['attempt:2', 'open'])
+  assert.deepEqual(
+    commands.filter((m) => m.type === 'send').map((m) => m.raw),
+    ['join'],
+  )
+})
+test('手机缺少换网完成通知时有界回退，取消、换号和后台不会触发迟到拨号', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 40000 })
+  for (const cause of ['cancel', 'changed', 'hidden', 'missing']) {
+    tell({ type: 'private-route', raw: '53' })
+    const { first, id, opens, events } = await setup()
+    t.after(() => first.close())
+    tell({ type: 'private-route', raw: '0' })
+    tell({ type: 'closed', id })
+    t.mock.timers.tick(800)
+    await advance()
+    assert.equal(opens().length, 1)
+    if (cause === 'cancel') first.close()
+    if (cause === 'changed') state('online', 'dc'.repeat(16))
+    if (cause === 'hidden') {
+      document.hidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    t.mock.timers.tick(7800)
+    tell({ type: 'private-route', raw: '0' })
+    t.mock.timers.tick(500)
+    await advance()
+    assert.equal(opens().length, cause === 'missing' ? 2 : 1)
+    if (cause === 'hidden' || cause === 'changed') assert.match(events.at(-1)!, /^fail:/)
+    first.close()
+    tell({ type: 'private-route', raw: '41' })
+    await advance()
+    assert.equal(opens().length, cause === 'missing' ? 2 : 1)
+  }
+})
+
+test('从已保存的内置专网恢复时，只启动一次并等同一身份在线；后台、取消、重登、换号均终止', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 30000 })
+  const { first } = await setup()
+  first.close()
+  const { connectForReturn } = await import('../src/client/pocket')
+  for (const mode of [
+    'ready',
+    'cancel',
+    'background',
+    'identity',
+    'login',
+    'timeout',
+    'failed',
+    'hidden',
+    'late',
+  ]) {
+    state('saved')
+    commands.length = 0
+    const events = new AbortController()
+    if (mode === 'hidden') document.hidden = true
+    if (mode === 'late') events.abort()
+    const action = connectForReturn(events.signal).then(
+      () => true,
+      () => false,
+    )
+    const starts = commands.filter((m) => m.type === 'private-action')
+    assert.equal(starts.length, mode === 'hidden' || mode === 'late' ? 0 : 1)
+    state('starting')
+    if (mode === 'cancel') events.abort()
+    if (mode === 'background') {
+      document.hidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    if (mode === 'identity') state('online', 'fe'.repeat(16))
+    if (mode === 'login') state('login')
+    if (mode === 'timeout') t.mock.timers.tick(25001)
+    if (mode === 'failed') state('failed')
+    document.hidden = false
+    state('online')
+    assert.equal(await action, mode === 'ready', mode)
+    assert.equal(commands.filter((m) => m.type === 'open').length, 0)
+  }
+})
+
+test('内置专网按真实承载网络触发切网，系统 VPN 的变化不冒充切换', async (t) => {
+  const { first, id } = await setup()
+  t.after(() => first.close())
+  tell({ type: 'open', id })
+  const { pocketListen, pocketRoute, observeRoute } = await import('../src/client/pocket')
+  let switched = 0,
+    samples = 0
+  t.after(
+    pocketListen((e) => {
+      if (e.type === 'route' && e.handover) switched++
+    }),
+  )
+  t.after(observeRoute(() => samples++, true))
+  tell({ type: 'private-route', raw: '41' })
+  switched = 0
+  tell({ type: 'route', raw: '43' })
+  tell({ type: 'route', raw: '55' })
+  assert.equal(switched, 0)
+  assert.ok(pocketRoute(true)?.wifi && pocketRoute()?.cell)
+  tell({ type: 'private-route', raw: '21' })
+  assert.equal(switched, 0)
+  tell({ type: 'private-route', raw: '53' })
+  assert.equal(switched, 1)
+  tell({ type: 'private-route', raw: '53' })
+  assert.equal(switched, 1)
+  tell({ type: 'private-route', raw: '55' })
+  assert.equal(pocketRoute(true), undefined)
+  assert.equal(samples, 5)
+})
+
+test('保存状态不变时也能感知身份被替换，迟到的旧身份不会恢复授权', async () => {
+  const { first } = await setup()
+  first.close()
+  const { scopeRetired, privateVisitRevision } = await import('../src/client/pocket')
+  const a = '2f'.repeat(16),
+    b = '3a'.repeat(16)
+  state('online', a)
+  const initial = privateVisitRevision()
+  state('starting', '')
+  state('online', a)
+  state('saved', a)
+  assert.equal(privateVisitRevision(), initial)
+  assert.equal(scopeRetired(a), false)
+  state('saved', b)
+  assert.equal(privateVisitRevision(), initial + 1)
+  assert.equal(scopeRetired(a), true)
+  state('saved', a)
+  assert.equal(scopeRetired(a), true)
+  assert.equal(scopeRetired(b), false)
+  state('saved', b)
+  state('cleared', '')
+  assert.equal(scopeRetired(b), true)
+  state('saved', b)
+  assert.equal(scopeRetired(b), true)
+})
+
+test('专网在外出验证时启动中，只等同一身份，不在后台、取消、超时或切换账户后继续验证', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
+  const { first } = await setup()
+  first.close()
+  const { waitForPrivateProof } = await import('../src/client/pocket')
+  for (const reason of ['ready', 'abort', 'hidden', 'login', 'other', 'timeout', 'missing', 'off']) {
+    state('starting')
+    const ctrl = new AbortController()
+    let finished = false
+    const ok = waitForPrivateProof(scope, ctrl.signal, 5000)
+      .then(
+        () => true,
+        () => false,
+      )
+      .finally(() => {
+        finished = true
+      })
+    await advance()
+    assert.equal(finished, false)
+    if (reason === 'abort') ctrl.abort()
+    if (reason === 'hidden') {
+      document.hidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    if (reason === 'login') state('login')
+    if (reason === 'other') state('online', 'cd'.repeat(16))
+    if (reason === 'timeout') t.mock.timers.tick(5100)
+    if (reason === 'missing') state('starting', '')
+    if (reason === 'off') state('saved')
+    document.hidden = false
+    state('online')
+    assert.equal(await ok, reason === 'ready', reason)
+  }
+  assert.equal(commands.filter((e) => e.type === 'send' || e.type === 'private-action').length, 0)
+})

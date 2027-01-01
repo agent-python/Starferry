@@ -31,15 +31,42 @@ export const travelProof = z
     signature: z.string().regex(/^[a-zA-Z0-9_-]{86}$/),
   })
   .strict()
+export const MAX_TRAVEL_MS = 24 * 60 * 60_000
 export const travelStatus = z.object({
   id: travelId,
   expires: z.number().int().positive(),
   returning: z.boolean(),
+  remainingMs: z.number().int().min(0).max(MAX_TRAVEL_MS).optional(),
 })
 export type TravelStatus = z.infer<typeof travelStatus>
+// The phone may have a different wall clock. Only translate the viewer's
+// display/storage estimate. The original lease is checked by the host.
+export function viewerExpiry(travel: TravelStatus, since: number, now: number) {
+  if (!Number.isSafeInteger(since) || !Number.isSafeInteger(travel.expires)) return 0
+  const budget = travel.expires - since
+  if (budget <= 0 || budget > MAX_TRAVEL_MS + 5000) return 0
+  const remaining = Math.min(budget, travel.remainingMs ?? MAX_TRAVEL_MS)
+  const local = now + remaining
+  // Preserve exact wall time for synchronized devices. Only the host
+  // knows elapsed time on older versions, via the initial session stamp.
+  return Math.abs(now - since) > 30_000 ? local : Math.min(local, travel.expires)
+}
 export type TravelDevice = z.infer<typeof travelDevice>
 export type TravelChallenge = z.infer<typeof travelChallenge>
 export type TravelProof = z.infer<typeof travelProof>
+// Only locally generated failures are eligible for automatic retry. Never
+// infer this from an error message supplied by a remote endpoint.
+export class ReturnIssue extends Error {
+  constructor(readonly kind: 'storage' | 'route' | 'hidden') {
+    super(
+      kind === 'storage'
+        ? '暂时无法读取外出授权，请检查本机存储后重试'
+        : kind === 'hidden'
+          ? '已停止后台验证，请回到星渡前台再连接'
+          : '专网尚未恢复，请稍后使用原手机授权重新连接',
+    )
+  }
+}
 export const signedTravelBytes = ({ hostId, id, nonce }: TravelChallenge) =>
   new TextEncoder().encode(['starferry-private-rejoin/v1', hostId, id, nonce].join('\n'))
 export type TravelPowerState = 'confirming' | 'battery' | 'requested' | 'unavailable'

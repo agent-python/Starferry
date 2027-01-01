@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { toolMessage } from './desktop-tools'
 import { streamPacket } from './stream'
 import {
   travelId,
@@ -79,6 +80,8 @@ export const display = z.object({
   primary: z.boolean(),
   canInput: z.boolean(),
   textInput: z.boolean().optional(),
+  pathType: z.enum(['virtual', 'indirect', 'mirror']).optional(),
+  refreshHz: z.number().int().min(1).max(1000).optional(),
   kind: z.enum(['screen', 'window', 'board']),
 })
 export type Display = z.infer<typeof display>
@@ -159,10 +162,12 @@ export const join = z.object({
   remember: z.boolean().optional(),
   stream: z.boolean().optional(),
   holdRequest: z.literal(true).optional(),
+  waitKey: ticketSchema.optional(),
   travelDevice: travelDevice.optional(),
   travelMax: z.literal(720).optional(),
   travelDay: z.literal(true).optional(),
   returnTo: travelId.optional(),
+  waitForRelease: z.literal(true).optional(),
   paired: ticketSchema.optional(),
 })
 export type Join = z.infer<typeof join>
@@ -172,10 +177,18 @@ export const clientMessage = z.discriminatedUnion('type', [
   join,
   z
     .object({
+      type: z.literal('recoverRequest'),
+      target: z.string().regex(DEVICE_ID),
+      token: ticketSchema,
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal('continueRequest'),
       id: ID,
       target: z.string().regex(DEVICE_ID),
       token: ticketSchema,
+      receipt: ticketSchema.optional(),
     })
     .strict(),
   travelProof,
@@ -216,6 +229,7 @@ export const startInfo = z.object({
   pair: iceServer.optional(),
   mobile: z.boolean().optional(),
   mobileRoute: mobileRoute.optional(),
+  inputCheck: z.literal(true).optional(),
   heartbeat: z.boolean().optional(),
   travel: travelStatus.optional(),
   stream: z.enum(['allowed', 'prefer']).optional(),
@@ -243,6 +257,9 @@ export const serverMessage = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('waiting'),
     until: z.number(),
+    // Keep this outside hold. Older viewers strictly validate the nested object.
+    holdReceipt: ticketSchema.optional(),
+    previous: z.literal(true).optional(),
     hold: z
       .object({ id: ID, token: ticketSchema, remainingMs: z.number().int().min(1).max(60000) })
       .strict()
@@ -293,8 +310,10 @@ export type ShareState = {
   secret: string
   expires: number
   pending?: Pending
+  resumeOnLogin?: boolean
   travel?: TravelSummary
   travelPower?: import('./travel').TravelPowerState
+  wakeOnce?: import('./away-wake').WakePermit
   active?: StartInfo
   error?: string
 }
@@ -419,6 +438,15 @@ export const catalogAction = z.discriminatedUnion('op', [
 export type CatalogAction = z.infer<typeof catalogAction>
 export const wakeAction = z.discriminatedUnion('op', [
   z.object({ op: z.literal('offer'), token: ID, label: title }).strict(),
+  z
+    .object({
+      op: z.literal('once'),
+      token: ID,
+      label: title,
+      remainingMs: z.number().int().positive().max(86400000),
+    })
+    .strict(),
+  z.object({ op: z.literal('take'), token: ID }).strict(),
   z.object({ op: z.literal('ask'), token: ID }).strict(),
   z
     .object({
@@ -429,7 +457,13 @@ export const wakeAction = z.discriminatedUnion('op', [
     .strict(),
 ])
 export type WakeAction = z.infer<typeof wakeAction>
+const probeFields = {
+  epoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  nonce: z.number().int().positive().max(0x7fffffff),
+}
 export const dataMessage = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('inputProbe'), ...probeFields }).strict(),
+  z.object({ t: z.literal('inputStatus'), ...probeFields, ready: z.boolean() }).strict(),
   z.object({
     t: z.literal('input'),
     event: inputEvent,
@@ -486,6 +520,13 @@ export const dataMessage = z.discriminatedUnion('t', [
   z.object({ t: z.literal('clear') }),
   z.object({ t: z.literal('catalog'), action: catalogAction }),
   z.object({ t: z.literal('wake'), epoch, action: wakeAction }).strict(),
+  z
+    .object({
+      t: z.literal('desk'),
+      epoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      action: toolMessage,
+    })
+    .strict(),
   z.object({ t: z.literal('file'), file: fileMeta }),
   z.object({
     t: z.literal('transfer'),

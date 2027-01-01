@@ -135,7 +135,7 @@ public final class BridgeCheck {
     }
     public static void main(String[] args) throws Exception {
         checks();
-        if (args.length==1 && "--check".equals(args[0])) { output("checked"); return; }
+        if (args.length==1 && "--check".equals(args[0])) { LanWakeCheck.run(); output("checked"); return; }
         BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         if (args.length==2 && "--pairs".equals(args[0])) {
             PairCheck.run(new File(args[1])); output("passed"); return;

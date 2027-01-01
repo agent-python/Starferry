@@ -1,10 +1,16 @@
+import type { WakePermit } from '../shared/away-wake'
 import type { Device } from '../shared/config'
 import type { WakeAction } from '../shared/protocol'
 import { randomId } from './transfer'
 
 type Result = Extract<WakeAction, { op: 'close' }>['result']
 type Local = Pick<Device, 'origin' | 'id' | 'label'>
-export type WakeState = { label: string; phase: 'offered' | 'requested' | 'sending'; until: number }
+export type WakeState = {
+  once?: boolean
+  label: string
+  phase: 'offered' | 'requested' | 'sending'
+  until: number
+}
 type Options = {
   host: boolean
   allowed: () => boolean
@@ -12,6 +18,8 @@ type Options = {
   change: (state?: WakeState) => void
   notify: (text: string) => void
   confirm?: (device: Local, until: number) => Promise<'sent' | 'simulated' | 'declined'>
+  onceAllowed?: () => boolean
+  consume?: (receipt: string) => Promise<'sent' | 'simulated' | 'failed'>
   now?: () => number
 }
 const message: Record<Result, string> = {
@@ -23,9 +31,11 @@ const message: Record<Result, string> = {
   failed: '未能发送唤醒包，请检查本机网络和设备设置',
 }
 /** Only the peer who owns the LAN can select a destination. An incoming request
- * never calls an OS API. The owner must use the local confirm button each time. */
+ * normally requires local confirmation. The separate "take" message can use
+ * exactly one explicit local pre-approval for the returning travel phone. */
 export class WakeExchange {
   private token = ''
+  private receipt?: string
   private device?: Local
   private state?: WakeState
   private timer?: ReturnType<typeof setTimeout>
@@ -63,6 +73,7 @@ export class WakeExchange {
   reset() {
     clearTimeout(this.timer)
     this.device = undefined
+    this.receipt = undefined
     this.token = ''
     if (this.state) {
       this.state = undefined
@@ -80,8 +91,70 @@ export class WakeExchange {
     this.display({ label, phase: 'offered', until: this.now() + 120000 })
     return true
   }
+  standby(permit?: WakePermit, expires = 0) {
+    if (!this.options.host) return
+    if (this.receipt && this.receipt !== permit?.receipt && this.state?.phase !== 'sending')
+      this.finish('withdrawn')
+    if (
+      !permit ||
+      this.state ||
+      !this.options.consume ||
+      !this.options.allowed() ||
+      !this.options.onceAllowed?.()
+    )
+      return
+    const now = this.now()
+    const remainingMs = Math.min(86400000, Math.floor(expires - now))
+    if (!Number.isSafeInteger(remainingMs) || remainingMs < 1) return
+    const token = randomId()
+    if (!this.options.send({ op: 'once', token, label: permit.label, remainingMs })) return
+    this.receipt = permit.receipt
+    this.token = token
+    this.display({ label: permit.label, phase: 'offered', until: now + remainingMs, once: true })
+  }
+  take() {
+    if (
+      this.options.host ||
+      !this.valid() ||
+      this.state?.phase !== 'offered' ||
+      !this.state.once ||
+      !this.options.onceAllowed?.()
+    )
+      return false
+    if (!this.options.send({ op: 'take', token: this.token })) return false
+    this.display({
+      ...this.state,
+      phase: 'requested',
+      until: Math.min(this.state.until, this.now() + 15000),
+    })
+    return true
+  }
+  private async consume() {
+    if (
+      !this.options.host ||
+      !this.options.consume ||
+      !this.receipt ||
+      !this.options.onceAllowed?.() ||
+      this.state?.phase !== 'offered' ||
+      !this.state.once ||
+      !this.valid()
+    )
+      return
+    const token = this.token
+    this.display({
+      ...this.state,
+      phase: 'sending',
+      until: Math.min(this.state.until, this.now() + 12000),
+    })
+    try {
+      const result = await this.options.consume(this.receipt)
+      if (this.token === token && this.valid()) this.finish(result)
+    } catch {
+      if (this.token === token && this.valid()) this.finish('failed')
+    }
+  }
   request() {
-    if (this.options.host || !this.valid() || this.state?.phase !== 'offered') return
+    if (this.options.host || !this.valid() || this.state?.phase !== 'offered' || this.state.once) return
     if (!this.options.send({ op: 'ask', token: this.token })) {
       this.options.notify('请求没有发出，请稍后再试')
       return
@@ -116,16 +189,30 @@ export class WakeExchange {
   }
   receive(packet: WakeAction) {
     if (!this.options.allowed()) return
-    if (!this.options.host && packet.op === 'offer') {
+    if (!this.options.host && (packet.op === 'offer' || packet.op === 'once')) {
+      if (packet.op === 'once' && !this.options.onceAllowed?.()) return
       if (this.state) return
       const announce = this.now() - this.lastOffer > 3000
       this.lastOffer = this.now()
       this.token = packet.token
-      this.display({ phase: 'offered', label: packet.label, until: this.now() + 120000 })
-      if (announce) this.options.notify('对方提供了协助唤醒，请在会话工具查看')
+      const once = packet.op === 'once'
+      this.display({
+        phase: 'offered',
+        label: packet.label,
+        until: this.now() + (once ? packet.remainingMs : 120000),
+        ...(once ? { once: true } : {}),
+      })
+      if (announce)
+        this.options.notify(
+          once ? '本次外出可唤醒一台电脑，请在「更多」里确认' : '对方提供了协助唤醒，请在会话工具查看',
+        )
       return
     }
     if (!this.token || packet.token !== this.token || !this.valid()) return
+    if (this.options.host && packet.op === 'take') {
+      void this.consume()
+      return
+    }
     if (this.options.host && packet.op === 'ask' && this.state?.phase === 'offered' && this.device) {
       this.display({
         ...this.state,

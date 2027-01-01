@@ -8,7 +8,22 @@ import {
   type TravelSummary,
 } from '../shared/travel'
 import { isMeshIp, type Approval } from '../shared/config'
-import type { Display, Grant, StartInfo } from '../shared/protocol'
+import { display, type Display, type Grant, type StartInfo, noGrants } from '../shared/protocol'
+import { z } from 'zod'
+import { travelDevice, MAX_TRAVEL_MS } from '../shared/travel'
+const standbySchema = z
+  .object({
+    version: z.literal(1),
+    device: travelDevice,
+    hostId: z.string().regex(/^[0-9]{9}$/),
+    name: z.string().max(128),
+    source: z.string().refine(isMeshIp),
+    screen: display,
+    control: z.boolean(),
+    savedAt: z.number().int().positive(),
+    expires: z.number().int().positive(),
+  })
+  .strict()
 import type { Channel } from './room'
 
 export function enrollment(device: TravelDevice | undefined) {
@@ -35,7 +50,7 @@ type Saved = {
   grants: Grant
 }
 type PendingProof = { question: TravelChallenge; expires: number }
-// Exists only in the running sharing process, on an authenticated private
+// A local owner can save a single-use, reduced grant for this authenticated private
 // network. Each device must answer a fresh one-use challenge on its own socket.
 export class TravelLease {
   private challenges = new WeakMap<Channel, PendingProof>()
@@ -48,7 +63,7 @@ export class TravelLease {
     minutes: number,
     readonly keepAwake: boolean,
   ) {
-    this.expires = now + minutes * 60_000
+    this.expires = now + Math.round(minutes * 60_000)
     this.deadline = performance.now() + minutes * 60_000
   }
   static grant(
@@ -90,6 +105,53 @@ export class TravelLease {
       keepAwake === true,
     )
   }
+  checkpoint(now: number) {
+    if (!this.valid(now)) throw Error('外出授权已到期')
+    const { hostId, name, source, screen, grants, mode } = this.saved
+    return standbySchema.parse({
+      version: 1,
+      device: {
+        id: this.device.id,
+        publicKey: this.device.key.export({ format: 'der', type: 'spki' }).toString('base64url'),
+      },
+      hostId,
+      name,
+      source,
+      screen,
+      control: mode === 'control' && grants.control && screen.canInput,
+      savedAt: now,
+      expires: Math.min(this.expires, now + Math.floor(this.deadline - performance.now())),
+    })
+  }
+  static restore(value: unknown, hostId: string, now: number) {
+    const saved = standbySchema.parse(value)
+    const device = enrollment(saved.device)
+    if (
+      !device ||
+      saved.hostId !== hostId ||
+      saved.screen.kind !== 'screen' ||
+      (saved.control && !saved.screen.canInput) ||
+      !Number.isSafeInteger(now) ||
+      now < saved.savedAt ||
+      saved.expires <= now ||
+      saved.expires - saved.savedAt > MAX_TRAVEL_MS
+    )
+      throw Error('恢复凭据过期或设备不匹配')
+    return new TravelLease(
+      device,
+      {
+        hostId,
+        name: saved.name,
+        source: saved.source,
+        screen: saved.screen,
+        mode: saved.control ? 'control' : 'watch',
+        grants: { ...noGrants(), control: saved.control },
+      },
+      now,
+      (saved.expires - now) / 60000,
+      false,
+    )
+  }
   get mode() {
     return this.saved.mode
   }
@@ -100,8 +162,12 @@ export class TravelLease {
     const { name, grants, screen } = this.saved
     return { name, expires: this.expires, control: grants.control, screen: screen.name }
   }
-  status(returning: boolean) {
-    return { id: this.device.id, expires: this.expires, returning }
+  status(returning: boolean, now: number) {
+    const remainingMs = Math.max(
+      0,
+      Math.ceil(Math.min(this.expires - now, this.deadline - performance.now())),
+    )
+    return { id: this.device.id, expires: this.expires, returning, remainingMs }
   }
   valid(now: number) {
     return now < this.expires && performance.now() < this.deadline
@@ -109,14 +175,13 @@ export class TravelLease {
   matchesSource(channel: Channel) {
     return channel.source === this.saved.source
   }
-  challenge(c: Channel, id: string, target: string, now: number) {
-    if (
-      !this.valid(now) ||
-      !this.matchesSource(c) ||
-      id !== this.device.id ||
-      target !== this.saved.hostId
+  matchesReturn(c: Channel, id: string, target: string, now: number) {
+    return (
+      this.valid(now) && this.matchesSource(c) && id === this.device.id && target === this.saved.hostId
     )
-      return
+  }
+  challenge(c: Channel, id: string, target: string, now: number) {
+    if (!this.matchesReturn(c, id, target, now)) return
     const question: TravelChallenge = {
       type: 'travelChallenge',
       id,
@@ -173,6 +238,7 @@ export class TravelLease {
       screen.width !== expected.width ||
       screen.height !== expected.height ||
       screen.primary !== expected.primary ||
+      screen.pathType !== expected.pathType ||
       screen.name !== expected.name
     )
       throw Error('外出授权过期或显示器已变化，请回到电脑重新授权')

@@ -8,7 +8,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $folder = Join-Path $root '.scratch\android-signing'
-[void](New-Item -ItemType Directory -Path $folder -Force)
+if ($env:STAR_ANDROID_SIGNING_HOME) {
+    # A separate build tree may reuse an existing preview identity, never create a new one there.
+    $folder = (Resolve-Path -LiteralPath $env:STAR_ANDROID_SIGNING_HOME).Path
+    foreach ($name in 'preview.dpapi','preview.p12') {
+        if (-not (Test-Path -LiteralPath (Join-Path $folder $name) -PathType Leaf)) {
+            throw 'The existing preview signing identity is incomplete'
+        }
+    }
+} else {
+    [void](New-Item -ItemType Directory -Path $folder -Force)
+}
 $file = Join-Path $folder 'preview.dpapi'
 if (-not (Test-Path -LiteralPath $file)) {
     if (Test-Path -LiteralPath (Join-Path $folder 'preview.p12')) { throw 'Existing preview key requires its original password' }

@@ -7,7 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { WebSocket } from 'ws'
 import { isMeshIp, isLocalIp, parseDestination } from '../src/shared/config'
-import { suggestedGrant, type ServerMessage } from '../src/shared/protocol'
+import { suggestedGrant, serverMessage, type ServerMessage, type Display } from '../src/shared/protocol'
+import { signedTravelBytes } from '../src/shared/travel'
 import { identity } from '../src/service/certificate'
 import { listen } from '../src/service/gateway'
 import { loginURL, mobileEvent, receiveMobileSocket } from '../src/service/mobile'
@@ -288,6 +289,178 @@ test(
     assert.equal(await get(host, true), 'HTTP/1.1 101')
   },
 )
+
+test(
+  '手机旧连接突然无响应时，专网为 25 秒外出重连保留重新验签和恢复画面的时间',
+  { timeout: 12000 },
+  async (t) => {
+    const home = '100.72.4.6',
+      source = '100.72.4.15',
+      deviceId = '321456789'
+    const tls = await identity(home)
+    const display: Display = {
+      id: 'one',
+      name: 'Screen',
+      kind: 'screen',
+      width: 1280,
+      height: 800,
+      primary: true,
+      canInput: true,
+    }
+    const room: PairingRoom = new PairingRoom({
+      deviceId,
+      name: 'Home',
+      route: 'lan',
+      mobile: true,
+      stream: 'prefer',
+      ice: [],
+      onChange() {},
+      onEvent() {},
+      onEnded() {},
+      async onReturn(approval) {
+        room.command({ type: 'decide', approval }, [display])
+      },
+    })
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+      'sign',
+      'verify',
+    ])
+    const device = {
+      id: randomBytes(16).toString('hex'),
+      publicKey: Buffer.from(await crypto.subtle.exportKey('spki', pair.publicKey)).toString(
+        'base64url',
+      ),
+    }
+    // Advance only the server's periodic checks. TLS, WebSocket ping/pong,
+    // the phone key and the room's grant checks all run normally.
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    const gateway = await listen({
+      bind: '127.0.0.1',
+      port: 43826,
+      root: 'build/web',
+      tls,
+      room,
+      privateEntry: true,
+      publicOrigin: 'https://' + home + ':43826',
+      media: (socket) => socket.destroy(),
+    })
+    const sockets: Socket[] = []
+    const phones: WebSocket[] = []
+    t.after(async () => {
+      for (const p of phones) p.terminate()
+      for (const s of sockets) s.destroy()
+      room.dispose()
+      await gateway.close()
+    })
+    const connect = async () => {
+      const route = await offer(source, gateway.acceptPrivate)
+      sockets.push(route.socket, route.incoming)
+      const ws = new WebSocket('wss://127.0.0.1:' + route.socket.localPort + '/v1/peer', {
+        origin: gateway.origin,
+        createConnection: () =>
+          secure({
+            socket: route.socket,
+            ca: tls.cert,
+            allowPartialTrustChain: true,
+            checkServerIdentity: (_, cert) => checkServerIdentity(home, cert),
+          }),
+        handshakeTimeout: 4500,
+      })
+      phones.push(ws)
+      await once(ws, 'open')
+      return ws
+    }
+    const reply = async (ws: WebSocket, message?: unknown): Promise<ServerMessage> => {
+      const pending = once(ws, 'message')
+      if (message) ws.send(JSON.stringify(message))
+      return serverMessage.parse(JSON.parse(String((await pending)[0])))
+    }
+    const first = await connect()
+    const common = {
+      type: 'join',
+      version: 1,
+      target: deviceId,
+      mode: 'control',
+      name: 'Phone',
+      stream: true,
+    }
+    assert.equal(
+      (await reply(first, { ...common, code: room.credentials.secret, travelDevice: device })).type,
+      'waiting',
+    )
+    const id = room.pending!.id
+    const approved = reply(first)
+    room.command(
+      {
+        type: 'decide',
+        approval: {
+          id,
+          selected: display.id,
+          displays: [display.id],
+          grants: suggestedGrant('control'),
+          travelMinutes: 60,
+        },
+      },
+      [display],
+    )
+    assert.equal((await approved).type, 'start')
+    const expiry = room.travel!.expires
+    first.send(JSON.stringify({ type: 'travelSaved', id: device.id, ok: true }))
+    assert.equal((await reply(first, { type: 'heartbeat', id, seq: 1 })).type, 'alive')
+    const request = { ...common, code: '', returnTo: device.id, waitForRelease: true }
+    const next = await connect()
+    // Model the old TCP path disappearing without a close or any more pongs.
+    first.pause()
+    const waiting = await reply(next, request)
+    assert.ok(waiting.type === 'waiting' && waiting.previous)
+    const messages: ServerMessage[] = []
+    next.on('message', (raw) => messages.push(serverMessage.parse(JSON.parse(String(raw)))))
+    for (let sec = 1; sec <= 16; sec++) {
+      t.mock.timers.tick(1000)
+      await delay(20)
+      if (sec <= 12) {
+        assert.equal(room.active?.id, id)
+        assert.equal(messages.length, 0)
+      }
+    }
+    for (let i = 0; i < 50 && !messages.length; i++) await delay(10)
+    const q = messages[0]
+    assert.ok(q?.type === 'travelChallenge', 'previous private socket is consuming the return deadline')
+    assert.equal(messages.length, 1)
+    assert.equal(room.authorized, undefined)
+    const proof = await crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      pair.privateKey,
+      signedTravelBytes(q),
+    )
+    const validating = await reply(next, {
+      type: 'travelProof',
+      id: device.id,
+      signature: Buffer.from(proof).toString('base64url'),
+    })
+    assert.equal(validating.type, 'waiting')
+    for (let i = 0; i < 75 && !messages[2]; i++) await delay(10)
+    const start = messages[2]
+    assert.ok(
+      start?.type === 'start' && start.info.travel?.returning,
+      'host did not approve the original display',
+    )
+    assert.notEqual(start.info.id, id)
+    assert.equal(start.info.travel.expires, expiry)
+    assert.ok(start.info.grants.control)
+    assert.equal((await reply(next, { type: 'heartbeat', id: start.info.id, seq: 2 })).type, 'alive')
+    // A responsive phone survives several more full timeout windows.
+    for (let i = 0; i < 12; i++) {
+      t.mock.timers.tick(3000)
+      assert.equal(
+        (await reply(next, { type: 'heartbeat', id: start.info.id, seq: i + 3 })).type,
+        'alive',
+      )
+    }
+    assert.equal(room.active?.id, start.info.id)
+  },
+)
+
 test('mobile helper reports only an enum for a private peer', () => {
   const address = '100.70.1.82'
   const ok = { type: 'path', path: 'direct', address }

@@ -9,7 +9,11 @@ const local = window as typeof window & {
 let screen: PracticeScreens | undefined
 let host: RemotePeer | undefined
 const issues: string[] = []
-let inputs = 0
+let moves = 0,
+  buttons = 0,
+  index = 0
+let inputs = 0,
+  inputChecks = 0
 function stop() {
   host?.close()
   host = undefined
@@ -27,8 +31,17 @@ async function start(info: StartInfo) {
     signal: (m) => void local.relayPacket(info.id, m),
     stop: (m) => issues.push(m),
     notice: () => {},
+    inputCheck: async (epoch) => {
+      inputChecks++
+      return epoch === host?.snapshot().info.epoch
+    },
     input: (evt) => {
       if (evt.t !== 'reset' && evt.t !== 'pulse') inputs++
+      if (evt.t === 'move') {
+        moves++
+        index = Math.max(0, Math.min(255, Math.round((evt.x * 1024 - 128) / 3)))
+      }
+      if (evt.t === 'button') buttons++
       screen?.handle(evt)
     },
   })
@@ -38,11 +51,15 @@ Object.assign(window, {
   fixture: {
     start,
     stop,
+    pointerSamples: () => ({ moves, buttons, index }),
+    offerWake: (permit: import('../src/shared/away-wake').WakePermit, expires: number) =>
+      host?.wake.standby(permit, expires),
     signal: (s: RtcSignal) => host?.acceptSignal(s),
     change: (state: Parameters<RemotePeer['change']>[0]) => host?.change(state),
     state: () => ({
       quality: host?.snapshot().quality,
       inputs,
+      inputChecks,
       issues,
       ready: host?.snapshot().phase === 'ready',
       stream: host?.usingStream,

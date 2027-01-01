@@ -32,6 +32,19 @@ test('only the current built-in Android variant can be selected', async (t) => {
   }
   assert.deepEqual(phoneKit(dir, '1.2.4'), {})
 })
+test('both preview.2 packages in an updated phone kit are located and verified', async (t) => {
+  const { dir, box, version, info, manifest } = sample(t)
+  const standard = { ...info, name: 'Starferry-Android-' + version + '-preview.2.apk' }
+  const bundled = { ...info, name: 'Starferry-Android-Private-' + version + '-preview.2.apk' }
+  for (const item of [standard, bundled]) writeFileSync(join(box, item.name), 'binary fixture only')
+  writeFileSync(manifest, JSON.stringify({ standard, private: bundled }))
+  const kit = phoneKit(dir, version)
+  assert.deepEqual(kit, { standard, private: bundled })
+  assert.equal(await verifiedApk(dir, kit, 'standard'), join(box, standard.name))
+  assert.equal(await verifiedApk(dir, kit, 'private'), join(box, bundled.name))
+  writeFileSync(manifest, JSON.stringify({ private: standard, standard: bundled }))
+  assert.deepEqual(phoneKit(dir, version), {})
+})
 test('matching name and length alone cannot pass Android package verification', async (t) => {
   const { dir, apk, version, info } = sample(t)
   const kit = phoneKit(dir, version)
@@ -45,6 +58,9 @@ test('invalid file metadata never grants access to arbitrary paths', async (t) =
   for (const invalid of [
     { name: '../test.apk' },
     { name: info.name + '.exe' },
+    ...['0', '02', '-1', '2a', '2/extra', '2\\other', '2.apk/../2', '2.3', '2\n', '99999999'].map(
+      (n) => ({ name: info.name.replace('preview.1', 'preview.' + n) }),
+    ),
     { sha256: 'unknown' },
     { bytes: 0 },
     { bytes: 2 ** 31 },

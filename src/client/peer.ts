@@ -23,7 +23,10 @@ import { ConnectionCheck } from './connection-check'
 import { setReceiverDelay } from './playout'
 import { initialMetrics, Meter, type Metrics } from './stats'
 import { Catalog, type CatalogState } from './catalog'
+import { canUseTools, type DeskApi } from '../shared/desktop-tools'
+import { DeskExchange, type DeskState } from './desk-exchange'
 import { WakeExchange, type WakeState } from './wake'
+import { InputCheck } from './input-check'
 import { MotionOrder, MotionQueue } from './motion'
 import { RecordSignal } from './record-signal'
 import { AutoQuality, sameQuality, type Protection } from './auto-quality'
@@ -40,6 +43,9 @@ export type PeerOptions = {
   notice: (message: string) => void
   requestScreen?: (selected: string) => void
   input?: (evt: RemoteInput, epoch?: number) => void
+  inputCheck?: (epoch: number) => Promise<boolean>
+  screenTool?: DeskApi
+  checkSavedReturn?: () => Promise<boolean>
   source?: CaptureProvider
   destination?: TransferEnv['destination']
   onFile?: TransferEnv['complete']
@@ -75,6 +81,7 @@ export type PeerSnapshot = {
   drawings: Drawing[]
   catalog?: CatalogState
   wake?: WakeState
+  desk?: DeskState
 }
 const MAX_QUEUE = 1024 * 1024
 export class RemotePeer {
@@ -156,6 +163,14 @@ export class RemotePeer {
   private waitForPaint = false
   private switchStarted?: number
   private frameRecovery = new FrameRecovery()
+  private checkedSamples = 0
+  get displaySamples() {
+    return this.checkedSamples
+  }
+  async checkSavedReturn() {
+    if (this.done || this.host || !this.state.info.mobile || !this.state.info.travel) return false
+    return (await this.opt.checkSavedReturn?.()) === true
+  }
   private readonly pictureHistory = new PictureHistory()
   private readonly rtcPicture = new RtcPictureWatch()
   private remotePicture?: { epoch: number; sent: number; at: number }
@@ -286,8 +301,10 @@ export class RemotePeer {
   readonly files: Transfers
   readonly catalog: Catalog
   readonly wake: WakeExchange
+  readonly desk: DeskExchange
   readonly recording: RecordSignal
   readonly shots: SnapshotPipe
+  readonly inputCheck: InputCheck
   constructor(private opt: PeerOptions) {
     this.host = opt.role === 'host'
     this.selectedMic = opt.settings.deviceAudioId
@@ -334,6 +351,24 @@ export class RemotePeer {
       destination: opt.destination,
       complete: opt.onFile,
     })
+    this.desk = new DeskExchange({
+      host: this.host,
+      current: () =>
+        !this.done &&
+        !this.paused &&
+        !this.state.switchingPath &&
+        !this.state.waitingFrame &&
+        this.state.phase === 'ready' &&
+        (this.host || !document.hidden)
+          ? this.state.info
+          : undefined,
+      send: (action, epoch) => this.send({ t: 'desk', action, epoch }),
+      notice: opt.notice,
+      change: (desk) => {
+        if (!this.done) this.update({ desk })
+      },
+      native: opt.screenTool,
+    })
     this.wake = new WakeExchange({
       host: this.host,
       allowed: () =>
@@ -342,6 +377,30 @@ export class RemotePeer {
         this.state.phase === 'ready' &&
         this.state.info.mode !== 'files' &&
         this.state.info.route !== 'demo',
+      onceAllowed: () => {
+        const { info, switchingPath } = this.state
+        return (
+          !!info.mobile &&
+          info.route === 'lan' &&
+          !!info.travel?.returning &&
+          canUseTools(info) &&
+          !switchingPath
+        )
+      },
+      consume:
+        this.host && typeof window !== 'undefined' && window.star?.travelWake
+          ? async (receipt) => {
+              const { info } = this.state
+              if (!info.epoch) return 'failed'
+              const status = await window.star!.travelWake({
+                op: 'use',
+                receipt,
+                session: this.id,
+                epoch: info.epoch,
+              })
+              return status === 'sent' || status === 'simulated' ? status : 'failed'
+            }
+          : undefined,
       send: (action) => this.send({ t: 'wake', action, epoch: this.state.info.epoch }),
       notify: opt.notice,
       change: (wake) => this.update({ wake }),
@@ -376,6 +435,32 @@ export class RemotePeer {
       epoch: () => this.state.info.epoch,
       send: (m) => this.send(m),
       indicator: (remoteRecording) => this.update({ remoteRecording }),
+    })
+    this.inputCheck = new InputCheck({
+      host: this.host,
+      epoch: () => {
+        const { info, phase, waitingFrame, switchingPath } = this.state
+        if (
+          this.done ||
+          phase !== 'ready' ||
+          this.paused ||
+          this.pausedInput ||
+          waitingFrame ||
+          switchingPath ||
+          !info.mobile ||
+          !info.inputCheck ||
+          !info.grants.control ||
+          info.mode !== 'control' ||
+          info.recoveringUntil ||
+          info.selected === GRID ||
+          this.recoveringInput !== undefined ||
+          (this.host ? !this.captureReady : document.hidden)
+        )
+          return
+        return info.epoch
+      },
+      check: opt.inputCheck,
+      send: (m) => this.send(m),
     })
     this.shots = new SnapshotPipe({
       host: this.host,
@@ -577,6 +662,8 @@ export class RemotePeer {
     const now = Date.now()
     this.release()
     this.motion.clear()
+    this.desk.cancel()
+    this.wake.reset()
     this.switchStarted = now
     this.update({ switchingPath: true })
     return this.negotiateStream(now, true)
@@ -734,6 +821,9 @@ export class RemotePeer {
     // the WSS open message its own bounded handshake time on a live change.
     if (!this.firstOpen && !this.disconnectedSince) this.disconnectedSince = Date.now()
     this.streamCaps = caps
+    this.inputCheck.reset()
+    this.desk.reset()
+    this.wake.reset()
     if (!this.firstOpen) this.recording.end(true)
     if (this.guard && this.guard.info.step > 0) {
       // The compatibility path has its own congestion control. Do not keep
@@ -783,6 +873,7 @@ export class RemotePeer {
       channel: (ch) => this.attach(ch),
       keyframe: () => this.frameRecovery.key(),
       painted: () => {
+        if (!this.done && !this.host && !this.paused) this.checkedSamples++
         this.frameRecovery.painted(performance.now())
         if (!this.waitForPaint || this.done || this.paused) return
         this.waitForPaint = false
@@ -887,6 +978,7 @@ export class RemotePeer {
       if (!this.disconnectedSince) this.disconnectedSince = Date.now()
       if (this.firstOpen || this.state.phase === 'recovering') return
       this.lostControl = true
+      this.inputCheck.reset()
       this.pictureHistory.note('reconnect')
       this.remotePicture = this.localPicture = undefined
       this.rtcPicture.reset()
@@ -896,6 +988,7 @@ export class RemotePeer {
       this.files.suspend(true)
       this.catalog.reset()
       this.wake.reset()
+      this.desk.reset()
       this.shots.discard()
       this.recording.end(true)
       this.update({ phase: 'recovering', remoteMic: false, remoteRecording: false })
@@ -1445,10 +1538,33 @@ export class RemotePeer {
       this.remotePicture = this.localPicture = undefined
       this.rtcPicture.reset()
     }
+    if (
+      !info.grants.control ||
+      info.paused ||
+      switched ||
+      info.epoch !== old.epoch ||
+      info.recoveringUntil
+    )
+      this.inputCheck.reset()
     if (!info.grants.control || info.paused || switched || info.epoch !== old.epoch) this.release()
     if (!info.grants.files) this.files.revoke()
     if (!info.grants.files || info.paused) this.catalog.reset()
-    if (info.paused || info.epoch !== old.epoch || switched) this.wake.reset()
+    if (
+      info.paused ||
+      info.epoch !== old.epoch ||
+      switched ||
+      info.recoveringUntil ||
+      (this.state.wake?.once && !info.grants.control)
+    )
+      this.wake.reset()
+    if (
+      !info.grants.control ||
+      info.paused ||
+      info.epoch !== old.epoch ||
+      switched ||
+      info.recoveringUntil
+    )
+      this.desk.reset()
     if (!info.grants.clipboard || info.paused) this.clips.reset()
     if (!info.grants.record || info.paused || switched || info.epoch !== old.epoch) this.shots.discard()
     if (!info.grants.record || info.paused) this.recording.end(true)
@@ -1539,6 +1655,10 @@ export class RemotePeer {
       m = { t: 'clip', text }
     }
     switch (m.t) {
+      case 'inputProbe':
+      case 'inputStatus':
+        if (this.state.info.mobile && this.state.info.inputCheck) void this.inputCheck.receive(m)
+        return
       case 'ping':
         this.send({
           t: 'pong',
@@ -1625,6 +1745,9 @@ export class RemotePeer {
       case 'catalog':
         this.catalog.receive(m.action)
         break
+      case 'desk':
+        this.desk.receive(m.action, m.epoch)
+        return
       case 'wake':
         if (m.epoch === this.state.info.epoch) this.wake.receive(m.action)
         break
@@ -1720,6 +1843,7 @@ export class RemotePeer {
     this.recording.end(true)
     this.update({ phase: 'ended' })
     this.done = true
+    this.inputCheck.reset()
     this.listeners.clear()
     clearInterval(this.clock)
     clearTimeout(this.qualityTimer)
@@ -1732,6 +1856,7 @@ export class RemotePeer {
     this.shots.close()
     this.catalog.reset()
     this.wake.reset()
+    this.desk.reset()
     this.files.dispose()
     this.stream?.close()
     halt(this.localStream)

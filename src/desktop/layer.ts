@@ -60,7 +60,7 @@ export class LocalLayer {
     if (old && !old.window.isDestroyed()) old.window.destroy()
     if (old && notify) this.ctx.change()
   }
-  async set(id: string, mode: LayerMode, options?: unknown) {
+  async set(id: string, mode: LayerMode, options?: unknown, signal?: AbortSignal) {
     const { main, local, source, simulate } = this.ctx
     const active = this.ctx.active()
     if (!active || active.id !== id) throw Error('会话已结束')
@@ -93,7 +93,8 @@ export class LocalLayer {
     if (!simulate) {
       const choice = await dialog.showMessageBox(main, {
         type: 'question',
-        title: projection ? '显示桌面标注' : '遮挡当前显示器',
+        title: projection ? '显示桌面标注' : '隐私屏 · 遮挡当前显示器',
+        ...(signal ? { signal } : {}),
         message: projection ? '在本机桌面上显示会话标注' : '在本机显示共享提示，遮挡当前屏幕',
         detail: projection
           ? '双方画出的笔迹会在桌面上显示 12 秒，不会阻挡点击。按 Ctrl + Shift + F11 关闭桌面标注。'
@@ -106,6 +107,7 @@ export class LocalLayer {
       if (choice.response !== 1) return
     }
     if (
+      signal?.aborted ||
       revision !== this.revision ||
       active !== this.ctx.active() ||
       active.epoch !== epoch ||
@@ -169,7 +171,7 @@ export class LocalLayer {
       win.on('closed', lost)
       await win.loadURL(local + 'layer.html')
       if (this.current !== layer) return
-      if (!this.matches(layer)) {
+      if (signal?.aborted || !this.matches(layer)) {
         this.close()
         return
       }

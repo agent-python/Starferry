@@ -460,7 +460,7 @@ export function LayerTools({
   const disabled = busy || info.paused || phase !== 'ready'
   return (
     <div className="stack local-layer">
-      <h4>本机显示</h4>
+      <h4>隐私屏与本机显示</h4>
       {on ? (
         <>
           <p className="note">
@@ -521,7 +521,7 @@ export function LayerTools({
             标注同步到桌面
           </button>
           <p className="note">
-            仅限本机操作。遮挡不会停用键鼠或锁屏，部分全屏程序和采集方式可能不兼容。
+            隐私屏需本机同意，会保留共享提示和紧急停止。遮挡不会停用键鼠或锁屏，部分全屏程序和采集方式可能不兼容。
           </p>
         </>
       )}

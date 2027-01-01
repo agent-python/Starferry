@@ -439,3 +439,106 @@ test('拨号和等待回复不会延长总恢复期限，超时后到达的连�
     ['join', 'resume'],
   )
 })
+test('模拟安卓换网先探测旧通道，较早收到的回执不能冒充新网络，新回执可免重连', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 50000 })
+  const { authorized, id, room } = start()
+  t.after(() => room.dispose())
+  for (const ok of [false, true]) {
+    const wires: WireListener[] = [],
+      messages: ServerMessage[] = [],
+      sent: string[] = []
+    const link = new ViewerLink(
+      {
+        type: 'join',
+        target,
+        mode: 'control',
+        version: 1,
+        name: '手机',
+        stream: true,
+        code: '12345678',
+      },
+      (e) => {
+        wires.push(e)
+        return { send: (s) => sent.push(s), close() {} }
+      },
+      (m) => messages.push(m),
+      undefined,
+      'https://100.78.66.11:43826',
+    )
+    t.after(() => link.close())
+    wires[0].opened()
+    wires[0].message(
+      JSON.stringify({
+        ...authorized,
+        info: { ...authorized.info, stream: 'prefer', heartbeat: true, mobile: true },
+      }),
+    )
+    t.mock.timers.tick(1200)
+    const previous = JSON.parse(sent.at(-1)!)
+    assert.equal(previous.type, 'heartbeat')
+    link.networkChanged(true)
+    const fresh = JSON.parse(sent.at(-1)!)
+    assert.equal(fresh.seq, previous.seq + 1)
+    link.networkChanged(true)
+    assert.equal(JSON.parse(sent.at(-1)!).seq, fresh.seq)
+    t.mock.timers.tick(1900)
+    wires[0].message(JSON.stringify({ type: 'alive', id, seq: ok ? fresh.seq : previous.seq }))
+    t.mock.timers.tick(899)
+    assert.equal(messages.length, 1)
+    t.mock.timers.tick(1)
+    if (ok) {
+      t.mock.timers.tick(900)
+      assert.equal(wires.length, 1)
+      assert.equal(messages.length, 1)
+    } else {
+      const event = messages.at(-1)
+      assert.ok(event?.type === 'state' && event.paused && event.recoveringUntil)
+      t.mock.timers.tick(400)
+      assert.equal(wires.length, 2)
+      wires[1].opened()
+      assert.equal(JSON.parse(sent.at(-1)!).type, 'resume')
+    }
+    link.close()
+    t.mock.timers.tick(6000)
+    assert.equal(sent.filter((s) => JSON.parse(s).type === 'join').length, 1)
+  }
+})
+
+test('浏览器挂起或用户主动取消时不按换网加速的定时器错误触发重连', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 50000 })
+  const { authorized, id, room } = start()
+  t.after(() => room.dispose())
+  const wires: WireListener[] = [],
+    messages: ServerMessage[] = [],
+    sent: string[] = []
+  const link = new ViewerLink(
+    { type: 'join', target, mode: 'control', version: 1, name: '手机', stream: true, code: '12345678' },
+    (e) => {
+      wires.push(e)
+      return { send: (s) => sent.push(s), close() {} }
+    },
+    (m) => messages.push(m),
+    undefined,
+    'https://100.78.66.11:43826',
+  )
+  t.after(() => link.close())
+  wires[0].opened()
+  link.networkChanged(true)
+  assert.equal(sent.length, 1)
+  wires[0].message(
+    JSON.stringify({
+      ...authorized,
+      info: { ...authorized.info, stream: 'prefer', heartbeat: true, mobile: true },
+    }),
+  )
+  link.networkChanged(true)
+  t.mock.timers.tick(11800)
+  assert.equal(messages.length, 1)
+  const seq = JSON.parse(sent.at(-1)!).seq
+  wires[0].message(JSON.stringify({ type: 'alive', id, seq }))
+  link.networkChanged(true)
+  link.close()
+  t.mock.timers.tick(26000)
+  assert.equal(messages.length, 1)
+  assert.equal(wires.length, 1)
+})

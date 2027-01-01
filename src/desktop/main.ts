@@ -22,9 +22,12 @@ import { readFile } from 'node:fs/promises'
 import { MAX_CLIP_BYTES, checkPng } from '../shared/png'
 import { pathToFileURL } from 'node:url'
 import { Store } from './store'
+import { ownerLogin } from './owner-login'
+import type { TravelLease } from '../service/travel'
 import { phoneKit, verifiedApk, type Edition } from './phone-kit'
 import { saveBundle } from './setup'
 import { TravelPower } from './travel-power'
+import { TravelWake } from './travel-wake'
 import { CompactWindow } from './compact'
 import { LinuxSession } from './linux-session'
 import { boardDisplays } from '../shared/board'
@@ -36,6 +39,8 @@ import { Controls } from './input'
 import { Capture } from './capture'
 import { checkPractice } from './practice-check'
 import { LocalLayer } from './layer'
+import { ScreenTools } from './screen-tools'
+import { readPaths, detectPath } from './display-paths'
 import { Receivers } from './receiver'
 import { reserveGroup, validateGroup } from './group-receive'
 import { MovieWriter } from './movie'
@@ -139,7 +144,9 @@ let main: BrowserWindow,
   store: Store,
   capture: Capture,
   controls: Controls,
-  layer: LocalLayer
+  layer: LocalLayer,
+  travelWake: TravelWake,
+  screenTools: ScreenTools
 let compact: CompactWindow | undefined
 let share = emptyShare(),
   room: PairingRoom | undefined,
@@ -298,6 +305,14 @@ function updateBar(data?: BarState | null) {
     if (model.layer && model.layer !== 'off') bar.moveTop()
   }
 }
+function clearLogin() {
+  if (!ownerLogin.enabled) return
+  try {
+    ownerLogin.clear()
+  } catch {
+    error('登录恢复未完全移除，请检查本机文件和启动项')
+  }
+}
 function shareChanged() {
   const current = room
   if (current) {
@@ -311,6 +326,8 @@ function shareChanged() {
         active.paused)
     )
       wakePrompt.abort.abort()
+    if (ownerLogin.enabled && (!current.travel || active || pending)) clearLogin()
+    screenTools?.sync()
     layer?.sync()
     share = {
       ...share,
@@ -318,6 +335,8 @@ function shareChanged() {
       pending,
       active,
       travel: current.travel,
+      resumeOnLogin: ownerLogin.enabled,
+      wakeOnce: travelWake?.sync(),
       travelPower: syncTravelPower(),
       layer: layer?.mode,
     }
@@ -356,9 +375,12 @@ function shareChanged() {
   publish({ type: 'share', state: share })
 }
 function stopSharing(reason?: string) {
+  if (!quit || room?.active || room?.pending) clearLogin()
   travelPower.sync(undefined)
+  travelWake?.reset()
   linuxSession.stop()
   wakePrompt?.abort.abort()
+  screenTools?.reset()
   shareAttempt++
   const previous = room,
     old = server
@@ -411,7 +433,7 @@ function stopAll() {
   stopViewer(true)
   void readers.cancelAll(true)
 }
-async function startSharing(mode: StartShare) {
+async function startSharing(mode: StartShare, restored?: TravelLease) {
   if (share.status !== 'off') return share
   if (viewer) throw Error('请先结束正在进行的远程连接')
   const attempt = ++shareAttempt,
@@ -440,6 +462,7 @@ async function startSharing(mode: StartShare) {
       name,
       route,
       mobile,
+      inputCheck: mobile && helperAvailable,
       browserSite: browser,
       stream:
         route === 'lan' && (mobile || network.mediaPath !== 'direct')
@@ -478,6 +501,7 @@ async function startSharing(mode: StartShare) {
         stopBar()
       },
     })
+    if (restored) current.restoreStandby(restored)
     room = current
     let address = '',
       fp = ''
@@ -526,6 +550,13 @@ async function startSharing(mode: StartShare) {
       if (shareAttempt !== attempt) return share
       if (!site && previous !== tls) await (mobile ? store.saveMobileCert(tls) : store.saveCert(tls))
       if (shareAttempt !== attempt) return share
+      if (
+        restored &&
+        (!previous ||
+          fingerprint(tls.cert) !== fingerprint(previous.cert) ||
+          !restored.valid(Date.now()))
+      )
+        throw Error('授权已到期或证书变化')
       const localServer = await listen({
         root: webRoot,
         bind: mobile ? '127.0.0.1' : ip,
@@ -603,6 +634,7 @@ async function startSharing(mode: StartShare) {
         : {}),
     }
     shareChanged()
+    if (restored && !shortcut) throw Error('无法启用紧急停止快捷键')
     if (!shortcut && !simulation) error('紧急快捷键被占用，请用悬浮条结束共享')
   } catch (e) {
     if (shareAttempt === attempt) {
@@ -806,7 +838,10 @@ function installIpc() {
       share.status === 'off' &&
       !main.isDestroyed() &&
       main.isFocused(),
+    () => store.book?.devices || [],
   )
+  powerMonitor.on('lock-screen', tools.endSync)
+  powerMonitor.on('suspend', tools.endSync)
   handle('companion', tools.request)
   if (!simulation && !verifyPackage) tools.start()
   handle('requestMacInput', () => {
@@ -827,7 +862,10 @@ function installIpc() {
     launch = undefined
     return room?.active || room?.pending || viewer ? undefined : next
   })
-  handle('saveBook', (book) => store.saveBook(book))
+  handle('saveBook', async (book) => {
+    await store.saveBook(book)
+    if (share.wakeOnce && !travelWake.sync(true)) shareChanged()
+  })
   handle('pairs', async (forget?: string) => {
     if (forget !== undefined) {
       if (typeof forget !== 'string' || !/^[a-f0-9]{32}$/.test(forget)) throw Error('配对标识无效')
@@ -970,7 +1008,62 @@ function installIpc() {
     }
     throw Error('登录已结束，请重新开启手机流量共享')
   })
-  handle('share', (mode: StartShare | 'off' | 'refresh') => {
+  handle('share', async (mode: StartShare | 'off' | 'refresh' | 'arm-login' | 'disarm-login') => {
+    if (mode === 'arm-login' || mode === 'disarm-login') {
+      if (process.platform !== 'win32' || simulation || verifyPackage || !app.isPackaged)
+        throw Error('请使用 Windows 完整发行版')
+      if (mode === 'disarm-login') {
+        ownerLogin.clear()
+        shareChanged()
+        return share
+      }
+      const current = room,
+        fp = share.fingerprint
+      if (
+        !current ||
+        !fp ||
+        store.hasLock ||
+        !shortcut ||
+        share.mobile !== 'online' ||
+        !store.mobileState ||
+        !main.isFocused()
+      )
+        throw Error('需要已登录的专网、可用紧急停止键且未设置应用锁')
+      if (!app.getLoginItemSettings().openAtLogin)
+        throw Error('请先在个人设备设置中启用「登录 Windows 后打开星渡」')
+      const record = current.standbyCheckpoint(),
+        originalExpiry = current.travel?.expires
+      const valid = () =>
+        current === room &&
+        !quit &&
+        !store.locked &&
+        !store.hasLock &&
+        !!shortcut &&
+        share.fingerprint === fp &&
+        current.travel?.expires === originalExpiry &&
+        current.standbyCheckpoint().device.id === record.device.id
+      const choice = await dialog.showMessageBox(main, {
+        type: 'question',
+        buttons: ['取消', '允许一次'],
+        defaultId: 0,
+        cancelId: 0,
+        message: '仅为本人手机启用一次登录后待命？',
+        detail:
+          record.name +
+          ' · ' +
+          record.screen.name +
+          ' · ' +
+          (record.control ? '允许键鼠' : '仅观看') +
+          '。在原授权期限内，退出后下次登录 Windows 将启动星渡并显示共享提示，仅该专网手机可重连。不传文件、剪贴板、声音或录制。锁屏、休眠、撤销或提前重连即取消预约。',
+      })
+      if (choice.response !== 1) return share
+      if (!valid()) throw Error('授权已变化')
+      const packet = await ownerLogin.prepare(current, fp)
+      if (!valid() || !app.getLoginItemSettings().openAtLogin) throw Error('授权已变化')
+      ownerLogin.arm(packet)
+      shareChanged()
+      return share
+    }
     if (mode === 'off') {
       stopSharing()
       return share
@@ -982,6 +1075,37 @@ function installIpc() {
     if (!mode || !['lan', 'relay', 'mobile', 'mobile-web'].includes(mode.route))
       throw Error('请选择有效的共享方式')
     return startSharing(mode)
+  })
+  handle('viewer-screen', () => {
+    if (main.isDestroyed() || store.locked || quit || process.platform !== 'win32') return
+    if (simulation) return '1920 1080 60'
+    const target = screen.getDisplayMatching(
+      main.isMinimized() ? main.getNormalBounds() : main.getBounds(),
+    )
+    const { width, height } = screen.dipToScreenRect(null, target.bounds)
+    const hz = Math.round(target.displayFrequency || 0)
+    return width + ' ' + height + ' ' + (hz > 0 && hz <= 1000 ? hz : 0)
+  })
+  handle('screen-info', async () => {
+    if (room || viewer || share.status !== 'off' || process.platform !== 'win32') return []
+    if (simulation)
+      return [
+        { width: 1280, height: 720, primary: true, refreshHz: 60 },
+        { width: 1440, height: 900, primary: false, refreshHz: 60, pathType: 'virtual' },
+      ]
+    const paths = await readPaths(inputExe)
+    if (room || viewer || store.locked || share.status !== 'off') return []
+    const primary = screen.getPrimaryDisplay()
+    return screen.getAllDisplays().map((d) => {
+      const bounds = screen.dipToScreenRect(null, d.bounds)
+      return {
+        width: bounds.width,
+        height: bounds.height,
+        primary: primary.id === d.id,
+        pathType: detectPath(paths, bounds),
+        refreshHz: Math.round(d.displayFrequency || 0) || undefined,
+      }
+    })
   })
   handle('displays', async (windows: boolean) => {
     if (!room?.pending) throw Error('连接申请已结束')
@@ -995,9 +1119,39 @@ function installIpc() {
   })
   handle('host', (command: HostCommand) => handleHostCommand(command))
   handle('capture', (id: string, selected: string, audio: boolean) => capture.arm(id, selected, audio))
-  handle('layer', (id: string, mode: LayerMode, options?: unknown) => layer.set(id, mode, options))
+  handle('screen-tool', (command: unknown) => screenTools.run(command))
+  handle('layer', (id: string, mode: LayerMode, options?: unknown) => {
+    if (screenTools.busy && mode !== 'off') throw Error('请先完成或取消正在确认的设备操作')
+    return layer.set(id, mode, options)
+  })
   ipcMain.on('desktop-mark', (e, id, value) => {
     if (originalWindow(e) && !store.locked) layer.mark(id, value)
+  })
+  // Read-only status of the worker already started by the local approval.
+  // No input, coordinates or helper command come from the viewer.
+  handle('input-check', (id: string, epoch: number) => {
+    const active = room?.authorized
+    return !!(
+      active?.mobile &&
+      active.inputCheck &&
+      active.id === id &&
+      Number.isSafeInteger(epoch) &&
+      epoch > 0 &&
+      active.epoch === epoch &&
+      active.mode === 'control' &&
+      active.grants.control &&
+      active.selected !== GRID &&
+      !active.paused &&
+      !active.recoveringUntil &&
+      !store.locked &&
+      !wakePrompt &&
+      !screenTools.busy &&
+      !filePrompt &&
+      active.displays.some((d) => d.id === active.selected && d.canInput && d.kind === 'screen') &&
+      supportsInput() &&
+      controls.ready &&
+      capture.bounds(active.selected)
+    )
   })
   ipcMain.on('desktop-input', (e, id, evt, epoch) => {
     const active = room?.authorized
@@ -1005,6 +1159,7 @@ function installIpc() {
       !originalWindow(e) ||
       store.locked ||
       wakePrompt ||
+      screenTools.busy ||
       filePrompt ||
       !active ||
       active.id !== id ||
@@ -1143,6 +1298,7 @@ function installIpc() {
       discovering = false
     }
   })
+  handle('travel-wake', (command) => travelWake.run(command))
   handle('wake', (mac: string, broadcast: string) => {
     if (simulation) throw Error('模拟模式未发送唤醒包')
     return wake(mac, broadcast)
@@ -1173,6 +1329,7 @@ function installIpc() {
       }
       if (
         wakePrompt ||
+        screenTools.busy ||
         filePrompt ||
         !allowed() ||
         typeof device !== 'string' ||
@@ -1356,7 +1513,7 @@ function installIpc() {
   handle('movieEnd', (key: string) => (typeof key === 'string' ? movie.finish(key) : 0))
   handle('transferCache', (clear?: boolean) => readers.cacheSummary(clear ? 'clear' : 'count'))
   async function withFilePrompt<T>(fn: () => Promise<T>) {
-    if (filePrompt || wakePrompt) throw Error('请先完成当前本机对话框')
+    if (filePrompt || wakePrompt || screenTools.busy) throw Error('请先完成当前本机对话框')
     filePrompt = true
     controls.reset()
     try {
@@ -1529,7 +1686,7 @@ async function run() {
   )
   store = await Store.open(app.getPath('userData'), simulation ? '书房工作站' : undefined)
   if (!verifyPackage) void readers.cacheSummary('expire').catch(() => {})
-  capture = new Capture(simulation, supportsInput, () => room?.authorized, appFrameOnly)
+  capture = new Capture(simulation, supportsInput, () => room?.authorized, appFrameOnly, inputExe)
   controls = new Controls(
     inputExe,
     (msg) => {
@@ -1589,6 +1746,76 @@ async function run() {
     canStop: () => shortcut,
     change: shareChanged,
     notice: error,
+  })
+  screenTools = new ScreenTools({
+    main,
+    capture,
+    layer,
+    simulate: simulation,
+    active: () => room?.authorized,
+    blocked: () =>
+      store.locked ||
+      rotating ||
+      quit ||
+      !!wakePrompt ||
+      filePrompt ||
+      !!compact?.active ||
+      !supportsInput() ||
+      (!simulation && !shortcut),
+    canMinimize: () => !!bar && !bar.isDestroyed() && bar.isVisible(),
+    release: () => controls.reset(),
+  })
+  travelWake = new TravelWake({
+    grant: () => room?.wakeGrant,
+    current: () => room?.authorized,
+    available: () =>
+      !simulation &&
+      process.platform === 'win32' &&
+      !store.locked &&
+      !quit &&
+      !rotating &&
+      !!shortcut &&
+      !screenTools.busy &&
+      !wakePrompt &&
+      !filePrompt &&
+      share.mobile === 'online' &&
+      !share.mobileChecking &&
+      layer.mode === 'off',
+    idle: () => !!room && !room.active && !room.pending && !viewer && !store.locked && !quit,
+    devices: () => store.book?.devices || [],
+    adapters: interfaces,
+    release: () => controls.reset(),
+    notify: shareChanged,
+    confirm: async (label, mac, adapter, expires, signal) => {
+      if (!main.isFocused() || main.isMinimized() || !main.isVisible() || !room?.travel) return false
+      const choice = await dialog.showMessageBox(main, {
+        title: '外出时允许唤醒一次',
+        type: 'warning',
+        message: '允许已授权的手机通过本机唤醒「' + label + '」一次？',
+        detail:
+          '手机　' +
+          room.travel.name +
+          '\n目标网卡　' +
+          mac +
+          '\n本地广播　' +
+          adapter.name +
+          ' · ' +
+          adapter.broadcast +
+          '\n有效期至　' +
+          new Date(expires).toLocaleString() +
+          '\n\n这台辅助电脑须保持开机。手机通过外出访问验证并再次确认后，可发送一次唤醒包，届时不再询问本机。不会授权访问目标电脑。可随时撤销。',
+        buttons: ['取消', '仅允许唤醒一次'],
+        defaultId: 0,
+        cancelId: 0,
+        signal,
+      })
+      return choice.response === 1
+    },
+    deliver: async (mac, adapter) => {
+      if (simulation) throw Error('模拟模式未发送唤醒包')
+      await wake(mac, adapter.broadcast, [adapter])
+      return 'sent'
+    },
   })
   installIpc()
   permissions()
@@ -1678,6 +1905,40 @@ async function run() {
       room.end('会话达到设定时长')
   }, 3000).unref()
   await main.loadURL(local + 'index.html')
+  if (process.platform === 'win32' && app.isPackaged && !verifyPackage && !simulation) {
+    const attempt = shareAttempt
+    try {
+      const lease = await ownerLogin.take(
+        store.id,
+        store.mobileCert ? fingerprint(store.mobileCert.cert) : '',
+        !!store.mobileState &&
+          !store.hasLock &&
+          !store.locked &&
+          app.getLoginItemSettings().openAtLogin,
+      )
+      if (
+        lease &&
+        ['active', 'idle'].includes(powerMonitor.getSystemIdleState(60)) &&
+        attempt === shareAttempt &&
+        !quit &&
+        !store.locked &&
+        !store.hasLock &&
+        share.status === 'off' &&
+        !viewer
+      ) {
+        const monitors = await capture.list(false)
+        if (attempt !== shareAttempt || quit || store.locked || store.hasLock || viewer) return
+        const expected = lease.approval('check').selected
+        lease.check(
+          monitors.find((d) => d.id === expected),
+          Date.now(),
+        )
+        await startSharing({ route: 'mobile' }, lease)
+      }
+    } catch {
+      error('未能恢复本人手机待命，已取消本次登录恢复，请在电脑上重新授权')
+    }
+  }
   if (verifyPackage) {
     // Read-only start-up check for the packaged application. Never start sharing.
     for (const edition of phoneEditions)

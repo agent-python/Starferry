@@ -202,6 +202,7 @@ for (const [from, to] of [
     name === 'LICENSE' ? 'Starferry-LICENSE.txt' : name,
   ]),
   ['docs/快速开始.md', '快速开始.txt'],
+  ['ios/first-use.html', 'iOS-首次使用.html'],
   [join(release, handbook), handbook],
   ['docs/功能与限制.md', '功能与限制.md'],
 ]) {

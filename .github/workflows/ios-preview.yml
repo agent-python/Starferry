@@ -36,6 +36,9 @@ jobs:
           fi
           bash ios/build.sh
           python3 -B ios/feed.py "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
+          if [[ -f ios/first-use.html ]]; then
+            unzip -p build/ios/Starferry-unsigned.ipa Payload/Starferry.app/first-use.html | cmp - ios/first-use.html
+          fi
           cd build/ios
           shasum -a 256 Starferry-unsigned.ipa Icon.png source.json > SHA256SUMS-ios.txt
       - uses: actions/upload-artifact@v4

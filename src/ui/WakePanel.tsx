@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Power } from 'lucide-react'
 import type { Device, LocalInfo } from '../shared/config'
 import type { SessionToolsProps } from './SessionTools'
@@ -9,9 +9,21 @@ import './wake.css'
 type Props = SessionToolsProps & { local: LocalInfo; devices: Device[] }
 export function WakePanel({ peer, snap, local, devices, notice }: Props) {
   const [index, select] = useState(0)
+  const [confirmOnce, setConfirmOnce] = useState(false)
+  const [working, work] = useState(false)
   const now = useNow()
   const host = peer.role === 'host'
   const state = snap.wake
+  useEffect(() => {
+    setConfirmOnce(false)
+    const cancel = () => setConfirmOnce(false)
+    document.addEventListener('visibilitychange', cancel)
+    window.addEventListener('star-pocket-hidden', cancel)
+    return () => {
+      document.removeEventListener('visibilitychange', cancel)
+      window.removeEventListener('star-pocket-hidden', cancel)
+    }
+  }, [snap.info.epoch, state?.until, peer])
   if (
     snap.info.mode === 'files' ||
     snap.info.route === 'demo' ||
@@ -69,6 +81,70 @@ export function WakePanel({ peer, snap, local, devices, notice }: Props) {
       </details>
     )
   const remaining = duration(Math.ceil(Math.max(0, state.until - Math.max(now, Date.now())) / 1000))
+  if (state.once)
+    return (
+      <div className="wake-panel stack" role="region" aria-label="外出唤醒一次">
+        <div className="inline">
+          <Power size={16} />
+          <h4>外出唤醒一次</h4>
+          <small className="push">{remaining}</small>
+        </div>
+        <strong className="wake-name">{state.label}</strong>
+        {state.phase !== 'offered' ? (
+          <small>正在确认唤醒结果…</small>
+        ) : host ? (
+          <>
+            <p className="note">已允许这台手机在本次外出授权内唤醒指定电脑一次。</p>
+            <button
+              className="secondary"
+              type="button"
+              disabled={working}
+              onClick={async () => {
+                work(true)
+                try {
+                  const status = await window.star?.travelWake({ op: 'revoke' })
+                  if (status !== 'revoked') notice('未能撤销，请关闭共享')
+                } catch {
+                  notice('未能撤销，请关闭共享')
+                } finally {
+                  work(false)
+                }
+              }}
+            >
+              撤销单次唤醒
+            </button>
+          </>
+        ) : confirmOnce ? (
+          <>
+            <p className="note">
+              确定让家里的辅助电脑发送一次唤醒包？只有一次机会，发送后不会自动连接目标电脑。
+            </p>
+            <div className="inline wrap">
+              <button type="button" className="secondary" onClick={() => setConfirmOnce(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="primary push"
+                onClick={() => {
+                  setConfirmOnce(false)
+                  if (document.hidden || !peer.wake.take()) notice('请检查授权和当前连接后再试')
+                }}
+              >
+                确认发送一次
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="note">已由辅助电脑提前授权。请确认设备名称，能否开机取决于网卡和电源设置。</p>
+            <button type="button" className="primary" onClick={() => setConfirmOnce(true)}>
+              唤醒家里的电脑
+            </button>
+          </>
+        )}
+      </div>
+    )
   return (
     <div className="wake-panel stack" role="region" aria-label="协助唤醒">
       <div className="inline">

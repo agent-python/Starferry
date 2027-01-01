@@ -1459,6 +1459,9 @@ details p {
 }
 .modal::backdrop {
   background: rgba(13, 25, 55, 0.37);
+}
+/* Full-screen blur can delay WebView callbacks during the Android handshake. */
+.modal:not([data-plain-backdrop])::backdrop {
   backdrop-filter: blur(4px);
 }
 .modal-title {

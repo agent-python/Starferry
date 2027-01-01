@@ -49,6 +49,7 @@ export type RoomOptions = {
   verifyCode?: (code: string) => Promise<boolean>
   webOnly?: boolean
   mobile?: boolean
+  inputCheck?: boolean
   browserSite?: boolean
   onReturn?: (approval: Approval) => Promise<void>
   stream?: 'allowed' | 'prefer'
@@ -106,22 +107,95 @@ export class PairingRoom {
   private lease?: TravelLease
   private awaitingSave = 0
   private offered?: Enrollment
+  standbyCheckpoint() {
+    if (
+      this.closed ||
+      this.recheckingHost ||
+      !this.options.mobile ||
+      this.options.browserSite ||
+      this.options.route !== 'lan' ||
+      this.active ||
+      this.pending ||
+      this.awaitingSave ||
+      !this.lease
+    )
+      throw Error('请先让已授权的手机断开，等待电脑进入专网待命')
+    return this.lease.checkpoint(this.now())
+  }
+  restoreStandby(lease: TravelLease) {
+    if (
+      this.closed ||
+      this.active ||
+      this.pending ||
+      this.lease ||
+      !this.options.mobile ||
+      !this.options.onReturn ||
+      this.options.browserSite ||
+      this.options.route !== 'lan' ||
+      !lease.valid(this.now()) ||
+      lease.checkpoint(this.now()).hostId !== this.options.deviceId
+    )
+      throw Error('当前共享不能恢复外出授权')
+    this.lease = lease
+    this.credentials = { pin: '', secret: '', expires: 0 }
+  }
   get travel() {
     return this.lease?.summary()
+  }
+  // Only the main process may schedule a one-use wake during standby.
+  // Expiry is checked here as well as on the periodic room tick.
+  get wakeGrant() {
+    const now = this.now()
+    if (this.closed || this.awaitingSave || !this.lease?.valid(now) || !this.lease.summary().control)
+      return
+    const { id, expires } = this.lease.status(false, now)
+    return { id, expires }
   }
   get awakeRequest() {
     if (!this.lease?.keepAwake || !this.lease.valid(this.now()) || this.closed) return
     return this.awaitingSave ? ('confirming' as const) : ('enabled' as const)
   }
   private peer?: Channel
+  // A phone may have restarted while the gateway still sees its previous
+  // socket as open. Keep at most one waiting socket. It is *not* the peer,
+  // cannot receive media and must authenticate from scratch after release.
+  private nextReturn?: { c: Channel; id: string; target: string; since: number; until: number }
+  private cancelReturn(message: string) {
+    const waiting = this.nextReturn
+    this.nextReturn = undefined
+    if (waiting) reject(waiting.c, message)
+  }
+  private releaseReturn() {
+    const waiting = this.nextReturn
+    if (!waiting) return
+    this.nextReturn = undefined
+    const { c, id, target, until } = waiting
+    const now = this.now()
+    if (this.closed || this.recheckingHost || !this.lease)
+      return reject(c, '外出访问已关闭', this.lease ? undefined : id)
+    if (this.peer || this.pending || this.wasPaused || now >= until)
+      return reject(c, '上次连接尚未结束，请稍后重试')
+    const q = this.lease.challenge(c, id, target, now)
+    if (q) c.send(q)
+    else reject(c, '外出授权已失效，请回到电脑重新连接')
+  }
   // Only an already validated request from an authenticated mobile peer
   // may survive a short interruption while waiting for *local* approval.
   // Neither the public share state nor any on-screen prompt gets this token.
   private holdToken?: string
-  private waiting(c: Channel, hold: boolean) {
+  private holdReceipt?: string
+  private firstReply?: { token: string; until: number }
+  // This window is only for a lost 'waiting' reply, never for an approved session.
+  private interruptedHold?: { token: string; receipt: string; until: number }
+  private waiting(c: Channel, hold: boolean, waitKey?: string) {
     const request = this.pending
     if (!request) return
+    this.firstReply =
+      hold && waitKey
+        ? { token: waitKey, until: Math.min(request.until, this.now() + RECOVER_MS) }
+        : undefined
     this.holdToken = hold ? randomBytes(32).toString('base64url') : undefined
+    this.holdReceipt = hold ? randomBytes(32).toString('base64url') : undefined
     const remainingMs = Math.max(1, Math.min(REQUEST_MS, request.until - this.now()))
     c.send({
       type: 'waiting',
@@ -129,6 +203,7 @@ export class PairingRoom {
       ...(this.holdToken
         ? {
             hold: { id: request.id, token: this.holdToken, remainingMs },
+            holdReceipt: this.holdReceipt,
           }
         : {}),
     })
@@ -145,6 +220,11 @@ export class PairingRoom {
   checkMobileHost(checking: boolean) {
     if (!this.options.mobile || this.closed || this.recheckingHost === checking) return
     this.recheckingHost = checking
+    if (checking && this.nextReturn) {
+      const { c } = this.nextReturn
+      this.nextReturn = undefined
+      c.close()
+    }
     const previous = this.peer
     if (checking && previous) {
       this.retired.add(previous)
@@ -219,7 +299,12 @@ export class PairingRoom {
   }
   tick() {
     if (this.closed) return
+    if (this.nextReturn && this.now() >= this.nextReturn.until)
+      this.cancelReturn('上次连接尚未结束，请稍后重试')
     if (this.pendingReceipt && this.now() >= this.pendingReceipt.until) this.pendingReceipt = undefined
+    if (this.firstReply && this.now() >= this.firstReply.until) this.firstReply = undefined
+    if (this.interruptedHold && this.now() >= this.interruptedHold.until)
+      this.interruptedHold = undefined
     if (this.awaitingSave && this.now() >= this.awaitingSave)
       return this.end('手机未确认保存外出授权，请检查存储权限或仅连接一次')
     if (this.lease && !this.lease.valid(this.now())) return this.end('外出访问已到期，授权已失效')
@@ -248,6 +333,7 @@ export class PairingRoom {
     if (this.closed) return reject(c, '共享已关闭')
     if (this.recheckingHost || this.retired.has(c)) return c.close()
     this.tick()
+    if (this.nextReturn?.c === c) return this.cancelReturn('已取消等待上次连接')
     if (this.checks.delete(c)) return reject(c, '验证已取消，请重新连接')
     const parsed = raw.length <= MAX_SIGNAL && clientMessage.safeParse(asJson(raw))
     if (!parsed || !parsed.success) {
@@ -260,7 +346,11 @@ export class PairingRoom {
       // The replacement socket cannot send an application message before
       // the viewer has received the rotated ticket. Retire the receipt now.
       this.pendingReceipt = undefined
+      this.firstReply = undefined
+      this.interruptedHold = undefined
       if (msg.type === 'heartbeat') {
+        if (this.nextReturn && msg.id === this.active?.id && this.now() - this.nextReturn.since >= 3000)
+          this.cancelReturn('上次连接仍在线，请先在原页面断开')
         if (
           (this.active?.id === msg.id && this.active.heartbeat) ||
           (this.holdToken && this.pending?.id === msg.id)
@@ -297,19 +387,45 @@ export class PairingRoom {
       }
       return
     }
-    if (msg.type === 'continueRequest') {
+    if (msg.type === 'continueRequest' || msg.type === 'recoverRequest') {
       const pending = this.pending
       if (
         !pending ||
         pending.returning ||
         this.active ||
         !this.holdToken ||
-        msg.id !== pending.id ||
+        (msg.type === 'continueRequest' && msg.id !== pending.id) ||
         msg.target !== this.options.deviceId ||
         c.source !== pending.source ||
-        !equal(msg.token, this.holdToken)
+        !this.holdReceipt
       )
         return reject(c, '等待中的申请已失效，请重新扫码')
+      if (msg.type === 'recoverRequest') {
+        // Only the first, already validated request may be looked up. Once
+        // the phone responds or approval starts, no lookup can restore it.
+        const first = this.firstReply
+        if (!first || this.now() >= first.until || !equal(msg.token, first.token))
+          return reject(c, '等待中的申请已失效，请重新扫码')
+      } else {
+        const old = this.interruptedHold
+        const current =
+          equal(msg.token, this.holdToken) && (!msg.receipt || equal(msg.receipt, this.holdReceipt))
+        const lostReply =
+          old &&
+          msg.receipt &&
+          old.until > this.now() &&
+          equal(msg.token, old.token) &&
+          equal(msg.receipt, old.receipt)
+        if (!current && !lostReply) return reject(c, '等待中的申请已失效，请重新扫码')
+        this.interruptedHold =
+          !msg.receipt && current
+            ? {
+                token: this.holdToken,
+                receipt: this.holdReceipt,
+                until: Math.min(pending.until, this.now() + 12500),
+              }
+            : undefined
+      }
       const previous = this.peer
       // Replace the object too. An approval still in display enumeration
       // must never carry over to a different connection behind the dialog.
@@ -363,6 +479,7 @@ export class PairingRoom {
       if (active.recoveringUntil) active.paused = this.wasPaused
       if (active.mobile) active.mobileRoute = 'unknown'
       active.recoveringUntil = undefined
+      this.cancelReturn('上次连接已经恢复，请先在原页面断开')
       this.sendState(true)
       return
     }
@@ -405,7 +522,29 @@ export class PairingRoom {
     if (this.options.browserSite && (!msg.stream || msg.paired || msg.remember))
       return reject(c, '请用浏览器打开最新的专网邀请')
     if (msg.returnTo) {
-      if (this.peer || this.pending || this.wasPaused) return reject(c, '已有会话，请稍后重试')
+      if (this.peer || this.pending || this.wasPaused) {
+        const now = this.now()
+        if (
+          !msg.waitForRelease ||
+          this.nextReturn ||
+          !this.peer ||
+          this.wasPaused ||
+          this.active?.paused ||
+          this.awaitingSave ||
+          !msg.stream ||
+          msg.code ||
+          msg.paired ||
+          msg.travelDevice ||
+          msg.remember ||
+          msg.holdRequest ||
+          !this.lease?.matchesReturn(c, msg.returnTo, msg.target, now)
+        )
+          return reject(c, '已有会话，请稍后重试')
+        if (!this.attempts.allow(c.source, now)) return reject(c, '请求过多，请稍后重试')
+        const until = Math.min(now + RECOVER_MS, this.lease.expires)
+        this.nextReturn = { c, id: msg.returnTo, target: msg.target, since: now, until }
+        return c.send({ type: 'waiting', previous: true, until })
+      }
       if (!this.attempts.allow(c.source, this.now())) return reject(c, '请求过多，请稍后重试')
       const challenge =
         msg.stream &&
@@ -489,6 +628,7 @@ export class PairingRoom {
           target === this.options.deviceId &&
           isMeshIp(c.source)
         ),
+        msg.waitKey,
       )
       this.options.onChange()
     }
@@ -542,6 +682,7 @@ export class PairingRoom {
   }
   detach(c: Channel) {
     this.lease?.forgetChallenge(c)
+    if (this.nextReturn?.c === c) this.nextReturn = undefined
     this.checks.delete(c)
     if (this.peer !== c) return
     if (this.pending && this.holdToken && !this.active && !this.pending.returning) {
@@ -553,13 +694,14 @@ export class PairingRoom {
       this.options.onChange()
       return
     }
-    // A verified return can lose its socket while the desktop is checking
-    // the original screen, or before the viewer receives the start ticket.
+    // A verified phone can lose its socket after storage confirmation
+    // or during the next return, before the first media handshake.
     // Discard that session, never the previously confirmed, unexpired grant.
     // A new channel must answer its own challenge and pass every check again.
     if (!this.active || !this.canResume) {
       const preserve =
-        !!this.pending?.returning || (!!this.active?.travel?.returning && !this.active.paused)
+        !!this.pending?.returning ||
+        (!!this.active?.travel && !this.awaitingSave && !this.active.paused)
       return this.end('对方已断开连接', preserve)
     }
     this.peer = undefined
@@ -568,6 +710,7 @@ export class PairingRoom {
     this.active.epoch = (this.active.epoch || 0) + 1
     this.active.recoveringUntil = this.now() + RECOVER_MS
     this.sendState()
+    this.releaseReturn()
   }
   command(
     command: HostCommand,
@@ -636,6 +779,16 @@ export class PairingRoom {
         route: this.options.route,
         ...connection('host'),
         ...(this.options.mobile ? { mobile: true, mobileRoute: 'unknown' as const } : {}),
+        ...(this.options.mobile &&
+        this.options.route === 'lan' &&
+        !this.options.webOnly &&
+        this.options.inputCheck &&
+        this.pending.stream &&
+        this.options.stream &&
+        mode === 'control' &&
+        chosen.some((d) => d.canInput && d.kind === 'screen')
+          ? { inputCheck: true as const }
+          : {}),
         ...(this.pending.stream && this.options.stream
           ? { stream: media === 'stream' ? 'prefer' : this.options.stream, heartbeat: true }
           : {}),
@@ -660,12 +813,15 @@ export class PairingRoom {
         )
       }
       if (this.lease) {
-        started.travel = this.lease.status(returning)
+        started.travel = this.lease.status(returning, this.now())
         if (!returning) this.awaitingSave = this.now() + 15_000
       }
       this.offered = undefined
       this.mobileSource = started.mobile ? this.peer.source : undefined
+      this.firstReply = undefined
       this.holdToken = undefined
+      this.holdReceipt = undefined
+      this.interruptedHold = undefined
       this.active = started
       this.pending = undefined
       this.credentials = { pin: '', secret: '', expires: 0 }
@@ -719,6 +875,7 @@ export class PairingRoom {
     if (command.type === 'pause') {
       if (info.recoveringUntil) throw Error('正在恢复连接，可直接结束会话')
       info.paused = Boolean(command.paused)
+      if (info.paused) this.cancelReturn('电脑已暂停共享，请先在电脑上继续')
     }
     if (command.type === 'screen') {
       if (info.paused) throw Error('共享已暂停，请先继续共享')
@@ -752,7 +909,10 @@ export class PairingRoom {
     this.canResume = false
     this.mobileSource = undefined
     this.ticket = ''
+    this.firstReply = undefined
     this.holdToken = undefined
+    this.holdReceipt = undefined
+    this.interruptedHold = undefined
     this.pendingReceipt = undefined
     this.receipt = undefined
     this.wasPaused = false
@@ -761,6 +921,7 @@ export class PairingRoom {
     if (peer) reject(peer, message, this.lease ? undefined : info?.travel?.id)
     if (info) this.options.onEvent({ type: 'end', message })
     this.options.onChange()
+    this.releaseReturn()
   }
   dispose() {
     if (this.closed) return

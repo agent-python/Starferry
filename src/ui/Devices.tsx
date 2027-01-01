@@ -286,6 +286,8 @@ export function EditDevice({
   )
 }
 
+import { SyncFavorites } from './SyncFavorites'
+import { openBook, sealBook } from '../client/book-vault'
 function ManageBook({
   devices,
   onDevices,
@@ -293,6 +295,21 @@ function ManageBook({
   onClose,
 }: Pick<DashboardProps, 'devices' | 'onDevices' | 'notice'> & { onClose: () => void }) {
   const picker = useRef<HTMLInputElement>(null)
+  const [password, setPassword] = useState(''),
+    [working, setWorking] = useState(false)
+  async function encrypt() {
+    setWorking(true)
+    setError('')
+    try {
+      const blob = await sealBook(exportBook(devices), password)
+      objectDownload(blob, '星渡地址簿-' + new Date().toISOString().slice(0, 10) + '.sfbook')
+      setPassword('')
+    } catch (e) {
+      setError(reason(e))
+    } finally {
+      setWorking(false)
+    }
+  }
   const [imported, setImported] = useState<ReturnType<typeof importBook>>()
   const [error, setError] = useState('')
   const read = async (file?: File) => {
@@ -300,10 +317,15 @@ function ManageBook({
     setImported(undefined)
     setError('')
     try {
-      if (file.size > 1024 * 1024) throw Error('地址簿超过 1 MiB')
-      setImported(importBook(await file.text(), devices))
+      setWorking(true)
+      const encrypted = file.name.toLowerCase().endsWith('.sfbook')
+      if (!encrypted && file.size > 1024 * 1024) throw Error('地址簿超过 1 MiB')
+      setImported(importBook(encrypted ? await openBook(file, password) : await file.text(), devices))
+      setPassword('')
     } catch (e) {
       setError(reason(e))
+    } finally {
+      setWorking(false)
     }
   }
   const backup = () => {
@@ -327,7 +349,31 @@ function ManageBook({
           不包含连接凭证、指纹和唤醒设置。导入后首次连接仍需核对设备身份。已有设备会自动跳过。
         </p>
         <div className="inline">
-          <button className="secondary" onClick={backup} disabled={!devices.length}>
+          <input
+            type="password"
+            aria-label="地址簿加密口令"
+            placeholder="加密口令（至少 12 位）"
+            autoComplete="new-password"
+            maxLength={256}
+            disabled={working}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <button
+            className="primary"
+            disabled={working || !devices.length || password.trim().length < 12}
+            onClick={() => void encrypt()}
+          >
+            加密导出
+          </button>
+          <p className="note">
+            可保存到自己的同步盘。在另一台设备输入相同口令，选择 .sfbook 文件并确认合并。口令无法找回。
+          </p>
+          <button
+            className="secondary"
+            onClick={backup}
+            disabled={working || !!password || !devices.length}
+          >
             <Download size={16} />
             导出地址簿
           </button>
@@ -339,7 +385,8 @@ function ManageBook({
             ref={picker}
             type="file"
             hidden
-            accept=".json,application/json"
+            disabled={working}
+            accept=".json,.sfbook,application/json"
             onChange={(e) => {
               void read(e.target.files?.[0])
               e.target.value = ''
@@ -347,6 +394,18 @@ function ManageBook({
           />
         </div>
         {error && <p className="error">{error}</p>}
+        {window.star?.companion && navigator.userAgent.includes('Windows') && (
+          <SyncFavorites
+            devices={devices}
+            apply={(list) => {
+              setImported(undefined)
+              onDevices(list)
+            }}
+            password={password}
+            clear={() => setPassword('')}
+            disabled={working || !!imported}
+          />
+        )}
         {imported && (
           <>
             <strong>

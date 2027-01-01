@@ -129,7 +129,7 @@ export async function exerciseEmbedded({
     stall(1520)
     const restarting = counts.returns % 2 === 0
     if (restarting) await privateState('starting')
-    await tell({ type: 'route', raw: '0' })
+    await tell({ type: 'private-route', raw: '0' })
     wire.close()
     wires.delete(id)
     await tell({ type: 'closed', id })
@@ -141,7 +141,7 @@ export async function exerciseEmbedded({
       await privateState('online')
       counts.nodeChanges++
     }
-    await tell({ type: 'route', raw: counts.returns % 2 ? '41' : '53' })
+    await tell({ type: 'private-route', raw: counts.returns % 2 ? '41' : '53' })
     await eventually(
       () => room.active?.id === original && !room.active.recoveringUntil,
       'resume approved visit',
@@ -156,7 +156,7 @@ export async function exerciseEmbedded({
     switch (i % 6) {
       case 0:
       case 3:
-        await tell({ type: 'route', raw: counts.changes % 2 ? '53' : '41' })
+        await tell({ type: 'private-route', raw: counts.changes % 2 ? '53' : '41' })
         counts.changes++
         await delay(500)
         break

@@ -61,7 +61,7 @@ export const settings = z.object({
   playout: bufferDelay.default(null),
   protectVideo: z.boolean().default(true),
   mobileNotice: dataNotice.default(500),
-  mobileQuality: z.enum(['economy', 'low', 'custom']).default('economy'),
+  mobileQuality: z.enum(['economy', 'smooth', 'low', 'custom']).default('economy'),
   swapCommand: z.boolean().optional(),
   timeout: z.number().int().min(0).max(720),
   lockMinutes: z.number().int().min(0).max(240),
@@ -74,6 +74,19 @@ export const settings = z.object({
   deviceAudioId: z.string().max(300),
 })
 export type Settings = z.infer<typeof settings>
+// Store only an approved screen identifier and geometry. Window titles and document names are excluded.
+export const displayChoice = z
+  .object({
+    id: z
+      .string()
+      .max(128)
+      .regex(/^(?:screen:-?\d+:\d+|test-\d+)$/),
+    width: z.number().int().min(2).max(65536),
+    height: z.number().int().min(2).max(65536),
+    zoom: z.number().min(0.5).max(4),
+    touch: z.enum(['safe', 'direct', 'trackpad']).optional(),
+  })
+  .strict()
 export const deviceProfile = settings
   .pick({
     quality: true,
@@ -84,7 +97,7 @@ export const deviceProfile = settings
     cursorSpeed: true,
     computerSound: true,
   })
-  .extend({ mode: intent })
+  .extend({ mode: intent, screen: displayChoice.optional() })
   .strict()
 export type DeviceProfile = z.infer<typeof deviceProfile>
 export function profileDefaults(value: Settings): DeviceProfile {
@@ -102,7 +115,7 @@ export function profileDefaults(value: Settings): DeviceProfile {
 }
 export function applyProfile(value: Settings, profile?: DeviceProfile): Settings {
   if (!profile) return value
-  const { mode: _mode, ...preferences } = deviceProfile.parse(profile)
+  const { mode: _mode, screen: _screen, ...preferences } = deviceProfile.parse(profile)
   return { ...value, ...preferences }
 }
 const browserSettings = settings
@@ -123,6 +136,16 @@ const browserSettings = settings
 export function webPrefs(value: unknown) {
   const result = browserSettings.safeParse(value)
   return result.success ? result.data : {}
+}
+// The sender advertises its normal baseline. Only an accelerated viewer on
+// the authenticated stream path may ask MotionRate to probe 60 fps.
+export function mobileSessionSettings(value: Settings, probe: boolean): Settings {
+  if (value.mobileQuality === 'custom') return value
+  const quality =
+    value.mobileQuality === 'low'
+      ? { ...profiles.economy, height: 540 as const, fps: 15, mbps: 1 }
+      : { ...profiles.economy, ...(value.mobileQuality === 'smooth' && probe ? { fps: 60 } : {}) }
+  return { ...value, quality }
 }
 export function defaults(name = '我的电脑'): Settings {
   return {
@@ -185,6 +208,7 @@ export type LocalInfo = {
   stopKey: string
   book?: ConnectionBook
 }
+export type ScreenSummary = Pick<Display, 'width' | 'height' | 'primary' | 'pathType' | 'refreshHz'>
 export type Destination = {
   origin: string
   id: string
@@ -282,15 +306,19 @@ export type DesktopApi = {
   pairs: (forget?: string) => Promise<PairSummary[]>
   checkRelay: (origin: string, proxy: string) => Promise<{ duration: number; viaProxy: boolean }>
   webLink: () => Promise<{ url: string; expires: number }>
-  share: (mode: StartShare | 'off' | 'refresh') => Promise<ShareState>
+  share: (mode: StartShare | 'off' | 'refresh' | 'arm-login' | 'disarm-login') => Promise<ShareState>
   mobile: (
     action: 'login' | 'download' | 'forget' | 'manage' | 'terms' | 'dns' | 'issue',
   ) => Promise<void>
   displays: (windows: boolean) => Promise<Display[]>
+  screenInfo: () => Promise<ScreenSummary[]>
+  viewerScreen: () => Promise<string | undefined>
   host: (action: HostCommand) => Promise<void>
   prepareCapture: (sessionId: string, displayId: string, audio: boolean) => Promise<void>
   layer: (sessionId: string, mode: LayerMode, options?: CoverOptions) => Promise<void>
   mark: (sessionId: string, drawing: Drawing | null) => void
+  inputCheck: (sessionId: string, epoch: number) => Promise<boolean>
+  screenTool: import('./desktop-tools').DeskApi
   input: (sessionId: string, event: RemoteInput, epoch?: number) => void
   dial: (dest: Destination, request: Join) => Promise<void>
   send: (message: ClientMessage) => void
@@ -302,6 +330,9 @@ export type DesktopApi = {
   movieAppend: (session: string, key: string, offset: number, data: Uint8Array) => Promise<number>
   movieEnd: (key: string) => Promise<number>
   wake: (mac: string, broadcast: string) => Promise<void>
+  travelWake: (
+    command: import('./away-wake').TravelWakeCommand,
+  ) => Promise<import('./away-wake').TravelWakeResult>
   assistWake: (
     session: string,
     epoch: number | undefined,

@@ -881,6 +881,7 @@ export function KeyboardTools({
           keys.release()
         }}
         items={[
+          { id: 'safe', label: '仅移动' },
           { id: 'direct', label: '直接触控' },
           { id: 'trackpad', label: '触控板' },
           { id: 'precision', label: '精细指针' },
@@ -888,13 +889,15 @@ export function KeyboardTools({
         ]}
       />
       <p className="note">
-        {pointing === 'direct'
-          ? '单点左键，长按右键，拖动移动对象。双指滚动或捏合缩放。'
-          : pointing === 'precision'
-            ? '收起面板，按住目标看放大镜，再滑动微调。松手后从浮动条选择点击或拖动。此模式会关闭手柄和虚拟按键。'
-            : pointing === 'trackpad'
-              ? '滑动控制指针，轻触点击。用下方鼠标按钮辅助操作。'
-              : '点击画面后锁定鼠标，移动控制视角，按 Esc 解除锁定。触屏可直接滑动转向。'}
+        {pointing === 'safe'
+          ? '点按或滑动只移动指针。收起面板后按左键或右键点击，按住左键再用另一根手指拖动。双指缩放或平移，上下滑动滚轮翻页。'
+          : pointing === 'direct'
+            ? '单点左键，长按右键，拖动移动对象。双指滚动或捏合缩放。'
+            : pointing === 'precision'
+              ? '收起面板，按住目标看放大镜，再滑动微调。松手后从浮动条选择点击或拖动。此模式会关闭手柄和虚拟按键。'
+              : pointing === 'trackpad'
+                ? '滑动控制指针，轻触点击。用下方鼠标按钮辅助操作。'
+                : '点击画面后锁定鼠标，移动控制视角，按 Esc 解除锁定。触屏可直接滑动转向。'}
       </p>
       <label>
         鼠标灵敏度 · {speed.toFixed(1)}×
@@ -908,18 +911,19 @@ export function KeyboardTools({
         />
       </label>
       <div className="key-chips">
-        {['Mouse0', 'Mouse1', 'Mouse2'].map((k) => (
-          <button
-            key={k}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              keys.set('mouse:' + k, [k])
-            }}
-            onLostPointerCapture={() => keys.set('mouse:' + k, [])}
-          >
-            {keyNames[k]}
-          </button>
-        ))}
+        {pointing !== 'safe' &&
+          ['Mouse0', 'Mouse1', 'Mouse2'].map((k) => (
+            <button
+              key={k}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId)
+                keys.set('mouse:' + k, [k])
+              }}
+              onLostPointerCapture={() => keys.set('mouse:' + k, [])}
+            >
+              {keyNames[k]}
+            </button>
+          ))}
         <button
           onClick={() => {
             keys.release()

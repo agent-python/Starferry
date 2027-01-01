@@ -1,13 +1,22 @@
 import { isBrowserOrigin, isMeshIp, type Destination } from '../shared/config'
 import { DEVICE_ID, FINGERPRINT, type Intent, type StartInfo } from '../shared/protocol'
 import {
+  MAX_TRAVEL_MS,
+  ReturnIssue,
   signedTravelBytes,
   travelId,
   type TravelDevice,
   type TravelChallenge,
   type TravelProof,
 } from '../shared/travel'
-import { pocket, bundledRoute, privateScope, privateState } from './pocket'
+import {
+  pocket,
+  bundledRoute,
+  privateScope,
+  privateState,
+  scopeRetired,
+  waitForPrivateProof,
+} from './pocket'
 
 type Entry = {
   internal?: true
@@ -20,7 +29,6 @@ type Entry = {
   name: string
 }
 export type ReturnDevice = Omit<Entry, 'privateKey' | 'generation'> & { retired?: true }
-const MAX_AGE = 24 * 3600000
 const dbName = 'starferry-private-visits-v1'
 const table = 'visits'
 
@@ -119,7 +127,7 @@ function valid(row: Entry) {
     row.privateKey.usages.includes('sign') &&
     Number.isSafeInteger(row.expires) &&
     row.expires > now &&
-    row.expires <= now + MAX_AGE + 5 * 60_000 &&
+    row.expires <= now + MAX_TRAVEL_MS + 5 * 60_000 &&
     (row.mode === 'watch' || row.mode === 'control')
   )
 }
@@ -130,7 +138,7 @@ export async function enrollPhone(dest: Destination) {
   const { origin, id: hostId, fingerprint } = dest
   const internal = pocket && bundledRoute() === 'internal'
   const generation = internal ? privateScope() : undefined
-  if (internal && !generation) return
+  if (internal && (!generation || scopeRetired(generation))) return
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
     v.toString(16).padStart(2, '0'),
   ).join('')
@@ -170,7 +178,8 @@ export async function enrollPhone(dest: Destination) {
         mode: info.mode,
         name: info.remoteName,
       }
-      if (!valid(item) || (internal && generation !== privateScope())) return false
+      const switched = () => internal && (generation !== privateScope() || scopeRetired(generation))
+      if (!valid(item) || switched()) return false
       // Avoid a second database open while the first key frame is being
       // decoded. Read back the structured clone in the same transaction
       // and only acknowledge it after the transaction actually commits.
@@ -182,6 +191,10 @@ export async function enrollPhone(dest: Destination) {
         },
         8500,
       )
+      if (switched()) {
+        await forgetReturn(id).catch(() => {})
+        return false
+      }
       return (
         !!valid(stored) &&
         stored.id === id &&
@@ -210,7 +223,12 @@ export async function returnDevices(): Promise<ReturnDevice[]> {
       const state = privateState()
       if (!state) continue // wait for the native activity's first report
       const current = privateScope()
-      if (state === 'cleared' || state === 'off' || (current && current !== row.generation)) {
+      if (
+        state === 'cleared' ||
+        state === 'off' ||
+        scopeRetired(row.generation) ||
+        (current && !scopeRetired(current) && current !== row.generation)
+      ) {
         try {
           await forgetReturn(id)
         } catch {
@@ -218,6 +236,8 @@ export async function returnDevices(): Promise<ReturnDevice[]> {
         }
         continue
       }
+      // A stale native report cannot remove a newer account's valid entry.
+      if (scopeRetired(current)) continue
     }
     active.push({ id, dest, expires, mode, name, ...(row.internal ? { internal: true as const } : {}) })
   }
@@ -226,28 +246,47 @@ export async function returnDevices(): Promise<ReturnDevice[]> {
 export async function forgetReturn(id: string) {
   await storage('readwrite', (s) => s.delete(id))
 }
+// Re-read the key after starting a saved node. The visit may have
+// expired, been removed or belonged to a different local identity.
+export async function hasSavedReturn(id: string, dest: Entry['dest']) {
+  const row = await storage<Entry>('readonly', (s) => s.get(id))
+  return matchesReturn(row, id, dest)
+}
+function matchesReturn(row: Entry, id: string, dest: Entry['dest']) {
+  return (
+    !!valid(row) &&
+    row.id === id &&
+    bundledRoute() === (row.internal ? 'internal' : 'system') &&
+    (!row.internal || (row.generation === privateScope() && !scopeRetired(row.generation))) &&
+    row.dest.origin === dest.origin &&
+    row.dest.id === dest.id &&
+    row.dest.fingerprint === dest.fingerprint
+  )
+}
 export async function answerChallenge(
   dest: Destination,
   question: TravelChallenge,
+  signal: AbortSignal = new AbortController().signal,
 ): Promise<TravelProof> {
-  const row = await storage<Entry>('readonly', (s) => s.get(question.id))
-  if (
-    !valid(row) ||
-    bundledRoute() !== (row.internal ? 'internal' : 'system') ||
-    (row.internal && row.generation !== privateScope()) ||
-    row.id !== question.id ||
-    row.dest.origin !== dest.origin ||
-    row.dest.id !== question.hostId ||
-    row.dest.id !== dest.id ||
-    row.dest.fingerprint !== dest.fingerprint
-  )
-    throw Error('授权手机与电脑不匹配')
+  const deadline = performance.now() + 7800
+  const row = await storage<Entry>('readonly', (s) => s.get(question.id)).catch(() => {
+    throw new ReturnIssue('storage')
+  })
+  const confirm = async () => {
+    if (signal.aborted || document.hidden) throw new ReturnIssue('hidden')
+    if (row?.internal && row.generation)
+      await waitForPrivateProof(row.generation, signal, deadline - performance.now())
+    if (!matchesReturn(row, question.id, dest) || question.hostId !== dest.id)
+      throw Error('授权手机与电脑不匹配')
+    if (signal.aborted || document.hidden) throw new ReturnIssue('hidden')
+    if (performance.now() >= deadline) throw new ReturnIssue('route')
+  }
+  await confirm()
   const signature = await crypto.subtle.sign(
     { name: 'ECDSA', hash: 'SHA-256' },
     row.privateKey,
     signedTravelBytes(question),
   )
-  if (row.internal && (row.generation !== privateScope() || bundledRoute() !== 'internal'))
-    throw Error('本机专网身份已经更改')
+  await confirm()
   return { type: 'travelProof', id: row.id, signature: encoded(signature) }
 }

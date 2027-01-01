@@ -29,15 +29,18 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        with:
-          dotnet-version: '8.0.x'
       - name: Check tag and prepare tools
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") { throw 'Version mismatch' }
           "DIST=release-$version" >> $env:GITHUB_ENV
-          dotnet tool install --global wix --version 4.0.6
+          $zip = Join-Path $env:RUNNER_TEMP wix314.zip
+          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/wix/3.14.1/wix.3.14.1.nupkg -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '15D50463C73DCE31FBEA5440AC33AF47E92D54D4188166D207E9E39577B8FE0F') { throw 'Unexpected WiX package' }
+          $dest = Join-Path $env:RUNNER_TEMP wix314
+          Expand-Archive -LiteralPath $zip -DestinationPath $dest
+          "WIX_BIN=$(Join-Path $dest tools)" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force .scratch,test-results | Out-Null
       - run: npm ci
       - run: npx --no-install install-electron
       - run: npm run typecheck
@@ -47,9 +50,8 @@ jobs:
       - run: node scripts/package.mjs
       - run: npx --no-install playwright install chromium --only-shell
       - run: npm run verify
-      - run: node scripts/windows-installer.mjs
-        env:
-          DOTNET_ROLL_FORWARD: Major
+      - run: node scripts/build-msi.mjs
+      - run: node scripts/verify-msi.mjs
       - name: Record candidate digests
         run: |
           Get-FileHash "$env:DIST/*.msi","$env:DIST/Starferry-Windows-*.zip" | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
@@ -98,7 +100,7 @@ jobs:
           EXPECTED: ${{ vars.SIGNPATH_THUMBPRINT }}
         run: |
           $files = @(Get-ChildItem signed -File -Recurse)
-          if ($files.Count -ne 1 -or $files[0].Name -cne "Starferry-$($env:GITHUB_REF_NAME.Substring(1))-x64.msi") { throw 'Unexpected artifact' }
+          if ($files.Count -ne 1 -or $files[0].Name -cne "Starferry-Windows-x64-$($env:GITHUB_REF_NAME.Substring(1)).msi") { throw 'Unexpected artifact' }
           $sig = Get-AuthenticodeSignature $files[0].FullName
           if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Thumbprint -ne $env:EXPECTED) { throw 'Signature check failed' }
           "$((Get-FileHash $files[0].FullName).Hash)  $($files[0].Name)" | Set-Content signed/SHA256SUMS.txt

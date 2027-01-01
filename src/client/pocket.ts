@@ -1,6 +1,9 @@
 import { isBrowserOrigin, isLocalIp, isMeshIp, type Destination } from '../shared/config'
-import { firstDial } from './first-dial'
-import { parsePhoneRoute, type PhoneRoute } from './network-route'
+import { wakeAddress, wakeMac } from '../shared/lan-wake'
+import { parseScreen, type ScreenPixels } from '../shared/screen-pixels'
+import { ReturnIssue } from '../shared/travel'
+import { firstDial, type DialPurpose } from './first-dial'
+import { HandoverWatch, parsePhoneRoute, type PhoneRoute } from './network-route'
 import type { ViewerWire, WireListener } from '../shared/link'
 import { safeName } from '../shared/files'
 import { parseNearby, type NearbyComputer } from '../shared/nearby'
@@ -12,7 +15,9 @@ export const pocket =
   !!document.querySelector('meta[name="starferry-native"][content="android"]')
 type Packet = { type: string; id?: string; message?: string; raw?: string; offset?: number }
 type Event =
-  { type: 'notice' | 'invite'; text: string } | { type: 'back' | 'hidden' | 'exit' | 'route' }
+  | { type: 'notice' | 'invite'; text: string }
+  | { type: 'back' | 'hidden' | 'exit' }
+  | { type: 'route'; handover?: boolean }
 export const phoneStates = [
   'off',
   'saved',
@@ -39,6 +44,22 @@ let generation: string | undefined
 // route switch occurs between two retry attempts within the same process.
 let identityEpoch = 0
 export const privateScope = () => generation
+// A scope identifies one native installation of a private node. A real
+// replacement is irreversible. A delayed "saved" report must not undo it
+// while the visit store is still reading, even if the UI skipped a render.
+let visitScope: string | undefined,
+  visitRevision = 0
+const retiredScopes = new Set<string>()
+export const privateVisitRevision = () => (scopeRetired(generation) ? -1 : visitRevision)
+export const scopeRetired = (scope?: string) => !!scope && retiredScopes.has(scope)
+function noteVisitScope(state: PrivateState, scope?: string) {
+  if (state === 'off' || state === 'cleared') scope = undefined
+  else if (!scope) return // A transient state may omit the marker.
+  if (scope === visitScope || scopeRetired(scope)) return
+  if (visitScope) retiredScopes.add(visitScope)
+  visitScope = scope
+  visitRevision++
+}
 export function bundledRoute(state = localState) {
   if (state === undefined || state === 'off' || state === 'saved' || state === 'cleared')
     return 'system'
@@ -51,18 +72,29 @@ export const observePrivate = (changed: () => void) => {
 export function privateAction(command: PrivateAction) {
   if (port && localState && !active) post({ type: 'private-action', command })
 }
-let route: PhoneRoute | undefined
-export const pocketRoute = () => route
-export const observeRoute = (changed: () => void) => {
-  window.addEventListener('star-pocket-route', changed)
-  return () => window.removeEventListener('star-pocket-route', changed)
+let route: PhoneRoute | undefined, physical: PhoneRoute | undefined
+// Only a loss of a previously usable route can hold a dial. An absent or
+// unsupported observer must not prevent the first connection on a device.
+const missingUntil = { system: 0, internal: 0 }
+const physicalChanges = new HandoverWatch(),
+  systemChanges = new HandoverWatch()
+const routeEvent = (internal: boolean) => (internal ? 'star-pocket-private-route' : 'star-pocket-route')
+export const pocketRoute = (internal = false) => (internal ? physical : route)
+export const observeRoute = (changed: () => void, internal = false) => {
+  const event = routeEvent(internal)
+  window.addEventListener(event, changed)
+  return () => window.removeEventListener(event, changed)
 }
 let port: MessagePort | undefined
 let listener: ((event: Event) => void) | undefined
 let deferred: Event | undefined
-let active: { id: string; link: WireListener } | undefined
+let active: { id: string; link: WireListener; internal: boolean; mobile: boolean } | undefined
 const requests = new Map<string, (m: Packet) => void>()
 let busy = false
+let softwareDisplay = false
+export function pocketSoftwareDisplay() {
+  return pocket && softwareDisplay
+}
 let television = false
 let appHidden = false
 export function pocketTV() {
@@ -75,6 +107,25 @@ const notify = (event: Event) => {
 function post(packet: object) {
   if (!port) throw Error('应用连接组件未就绪，请稍候再试')
   port.postMessage(JSON.stringify(packet))
+}
+export type ReleaseNotice = {
+  automatic: boolean
+  busy: boolean
+  notifications: boolean
+  checked: number
+  message: string
+  current: string
+  version?: string
+  bytes?: number
+}
+let releaseNotice: ReleaseNotice | undefined
+export const getReleaseNotice = () => releaseNotice
+export function watchRelease(callback: () => void) {
+  window.addEventListener('star-release-state', callback)
+  return () => window.removeEventListener('star-release-state', callback)
+}
+export function releaseAction(action: 'check' | 'install' | 'auto-on' | 'auto-off' | 'notifications') {
+  if (port) post({ type: 'release-action', action })
 }
 export function pocketReady() {
   return !!port
@@ -126,6 +177,7 @@ function receive(e: MessageEvent) {
       (raw === 'online' || raw === 'starting') &&
       sameScope
     if (!transient) identityEpoch++
+    noteVisitScope(raw as PrivateState, scope)
     generation = scope
     const before = localState
     localState = raw as PrivateState
@@ -133,12 +185,29 @@ function receive(e: MessageEvent) {
     if (localState === 'online' && before !== undefined) notify({ type: 'route' })
     return
   }
-  if (type === 'route') {
+  if (type === 'route' || type === 'private-route') {
+    const internal = type === 'private-route'
     const value = parsePhoneRoute(raw)
     if (value) {
-      route = value
-      window.dispatchEvent(new Event('star-pocket-route'))
-      if (value.active) notify({ type: 'route' })
+      if (!internal || !value.vpn) {
+        const key = internal ? 'internal' : 'system'
+        const previous = pocketRoute(internal)
+        if (value.active && value.validated) missingUntil[key] = 0
+        else if (!value.active && previous?.active && previous.validated)
+          missingUntil[key] = Date.now() + 9000
+      }
+      if (internal) physical = value.vpn ? undefined : value
+      else route = value
+      window.dispatchEvent(new Event(routeEvent(internal)))
+      if (internal && value.vpn) return
+      const switched = (internal ? physicalChanges : systemChanges).note(value)
+      if (
+        value.active &&
+        (active ? active.internal === internal : !internal || bundledRoute() === 'internal')
+      ) {
+        const handover = !!(switched && active?.mobile && active.internal === internal && !appHidden)
+        notify({ type: 'route', handover })
+      }
     }
     return
   }
@@ -146,6 +215,24 @@ function receive(e: MessageEvent) {
     appHidden = false
     window.dispatchEvent(new Event('star-pocket-visible'))
     notify({ type: 'route' })
+    return
+  }
+  if (type === 'release-state' && raw && raw.length < 2048) {
+    try {
+      const data = JSON.parse(raw)
+      if (
+        typeof data?.current !== 'string' ||
+        typeof data?.automatic !== 'boolean' ||
+        typeof data?.message !== 'string'
+      )
+        return
+      releaseNotice = data
+      window.dispatchEvent(new Event('star-release-state'))
+    } catch {}
+    return
+  }
+  if (type === 'software-display') {
+    softwareDisplay = true
     return
   }
   if (type === 'television') {
@@ -210,6 +297,55 @@ if (pocket) {
     }
   })
 }
+export async function localPixels() {
+  if (document.hidden) return
+  if (window.star?.viewerScreen) return parseScreen(await window.star.viewerScreen())
+  if (!pocket || !port || appHidden) return
+  return new Promise<ScreenPixels | undefined>((resolve) => {
+    const id = crypto.randomUUID()
+    const close = (result?: ScreenPixels) => {
+      clearTimeout(timer)
+      requests.delete(id)
+      resolve(result)
+    }
+    const timer = setTimeout(() => close(), 1200)
+    requests.set(id, (message) =>
+      close(message.type === 'screen-mode' ? parseScreen(message.raw) : undefined),
+    )
+    try {
+      post({ type: 'screen-mode', id })
+    } catch {
+      close()
+    }
+  })
+}
+export function pocketWake(origin: string, value: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const address = wakeAddress(origin),
+      mac = wakeMac(value)
+    if (!address || !mac || active || appHidden || document.hidden)
+      return reject(Error('请在手机前台核对收藏设备的局域网地址和网卡'))
+    const id = crypto.randomUUID()
+    const timer = setTimeout(() => {
+      requests.delete(id)
+      reject(Error('唤醒确认已超时，请重试'))
+    }, 35000)
+    requests.set(id, (response) => {
+      clearTimeout(timer)
+      requests.delete(id)
+      if (response.type === 'wake-sent') resolve(true)
+      else if (response.type === 'wake-cancelled' || response.type === 'cancelled') resolve(false)
+      else reject(Error(response.message || '请检查手机的 Wi-Fi 和本地网络权限'))
+    })
+    try {
+      post({ type: 'local-wake', id, address, mac })
+    } catch (e) {
+      clearTimeout(timer)
+      requests.delete(id)
+      reject(e)
+    }
+  })
+}
 export function pocketNearby(): Promise<NearbyComputer[]> {
   return new Promise((resolve, reject) => {
     const id = crypto.randomUUID()
@@ -267,6 +403,79 @@ export function pocketPair(
 type PairMode = 'request' | 'paired' | 'none'
 const isPrivateSite = (origin: string) => isBrowserOrigin(origin) || isMeshIp(new URL(origin).hostname)
 
+// No new network action here: an already authenticated node can briefly
+// report STARTING while the proof is being read or signed.
+export function waitForPrivateProof(scope: string, signal: AbortSignal, budget: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const done = (error?: Error) => {
+      clearTimeout(timer)
+      off()
+      signal.removeEventListener('abort', cancel)
+      window.removeEventListener('star-pocket-hidden', cancel)
+      document.removeEventListener('visibilitychange', check)
+      if (error) reject(error)
+      else resolve()
+    }
+    const cancel = () => done(new ReturnIssue('hidden'))
+    const check = () => {
+      if (signal.aborted || document.hidden || appHidden) return cancel()
+      if (!scope || scope !== privateScope() || (localState !== 'online' && localState !== 'starting'))
+        return done(Error('原手机身份已改变'))
+      if (budget <= 0) return done(new ReturnIssue('route'))
+      if (localState === 'online') done()
+    }
+    const off = observePrivate(check)
+    const timer = setTimeout(() => done(new ReturnIssue('route')), Math.max(0, budget))
+    signal.addEventListener('abort', cancel, { once: true })
+    window.addEventListener('star-pocket-hidden', cancel)
+    document.addEventListener('visibilitychange', check)
+    check()
+  })
+}
+
+// Called only by the explicit "connect and rejoin" action. Never change
+// accounts, open a browser or start a viewer in response to app launch.
+export function connectForReturn(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const scope = privateScope()
+    if (
+      !port ||
+      active ||
+      !scope ||
+      localState !== 'saved' ||
+      signal.aborted ||
+      appHidden ||
+      document.hidden
+    )
+      return reject(Error('请在星渡前台连接原内置专网'))
+    const done = (message?: string) => {
+      clearTimeout(timer)
+      off()
+      signal.removeEventListener('abort', cancel)
+      window.removeEventListener('star-pocket-hidden', cancel)
+      document.removeEventListener('visibilitychange', check)
+      if (message) reject(Error(message))
+      else resolve()
+    }
+    const cancel = () => done('已停止本次重连')
+    const check = () => {
+      if (signal.aborted || document.hidden || appHidden || active) return cancel()
+      if (privateScope() !== scope) return done('手机身份已更改，请重新申请外出访问')
+      if (localState === 'online') return done()
+      if (localState === 'starting') return
+      if (localState === 'login' || localState === 'approval')
+        return done('请先完成专网登录或设备批准，再重新连接')
+      done('暂时无法接入内置专网，请检查手机网络后重试')
+    }
+    const off = observePrivate(check)
+    const timer = setTimeout(() => done('接入内置专网超时，请检查手机网络后重试'), 20000)
+    signal.addEventListener('abort', cancel, { once: true })
+    window.addEventListener('star-pocket-hidden', cancel)
+    document.addEventListener('visibilitychange', check)
+    privateAction('start')
+  })
+}
+
 // The application can temporarily leave the foreground during a network
 // change. Do not start a socket in the background, or misinterpret a
 // transient node restart as an identity change. The caller owns the absolute
@@ -276,15 +485,19 @@ function gatedPhoneWire(
   link: WireListener,
   action: PairMode,
   initial: boolean,
+  routeKind: 'internal' | 'system',
   sameIdentity: () => boolean,
   ready: () => boolean,
 ): ViewerWire {
   let wire: ViewerWire | undefined,
     stopped = false,
     opened = false
+  let wake: ReturnType<typeof setTimeout> | undefined
   const close = () => {
     if (stopped) return
     stopped = true
+    clearTimeout(wake)
+    offRoute()
     window.removeEventListener('star-private-state', check)
     window.removeEventListener('star-pocket-visible', check)
     document.removeEventListener('visibilitychange', check)
@@ -301,12 +514,26 @@ function gatedPhoneWire(
   const check = () => {
     if (stopped) return
     if (!sameIdentity()) return end(true, '专网连接方式已改变，请重新确认手机身份')
-    if (wire) return
+    const left = missingUntil[routeKind] - Date.now()
+    const lost = left > 0 && left <= 9000
+    if (wire) {
+      // Ignore a late 'open' from a dead route even if native close has
+      // not arrived yet. Leave an established link to its heartbeat.
+      if (!opened && lost) end(false, '手机网络已中断，正在等待恢复')
+      return
+    }
     if (hidden()) {
       if (initial) end(true, '请回到应用前台后连接')
       return
     }
     if (!ready()) return
+    // Do not spend all three pre-open attempts while Android is switching
+    // transports. A missed callback cannot hold the original deadline open.
+    clearTimeout(wake)
+    if (lost) {
+      wake = setTimeout(check, left)
+      return
+    }
     try {
       wire = pocketWire(
         dest,
@@ -330,6 +557,7 @@ function gatedPhoneWire(
       end(true, '无法启动手机连接，请重新打开应用')
     }
   }
+  const offRoute = observeRoute(check, routeKind === 'internal')
   window.addEventListener('star-private-state', check)
   window.addEventListener('star-pocket-visible', check)
   document.addEventListener('visibilitychange', check)
@@ -348,6 +576,7 @@ export function pocketDialer(
   pair: PairMode,
   until: number,
   retrying: (attempt: number) => void,
+  purpose: DialPurpose = 'connect',
 ) {
   const mobile = isPrivateSite(dest.origin)
   const path = bundledRoute(),
@@ -360,6 +589,7 @@ export function pocketDialer(
         scope === privateScope() &&
         (privateState() === 'online' || privateState() === 'starting')
       : path === 'system' && bundledRoute() === 'system')
+  const routeKind = path === 'internal' ? 'internal' : 'system'
   const ready = () => path === bundledRoute() && sameIdentity()
   let first = true
   return (link: WireListener): ViewerWire => {
@@ -370,20 +600,22 @@ export function pocketDialer(
     if (initial)
       return firstDial(
         link,
-        (events) => gatedPhoneWire(dest, events, action, true, sameIdentity, ready),
+        (events) => gatedPhoneWire(dest, events, action, true, routeKind, sameIdentity, ready),
         until,
         () => !appHidden && !document.hidden && sameIdentity(),
         retrying,
+        action === 'none' ? purpose : 'connect',
       )
-    return gatedPhoneWire(dest, link, 'none', false, sameIdentity, ready)
+    return gatedPhoneWire(dest, link, 'none', false, routeKind, sameIdentity, ready)
   }
 }
 export function pocketWire(dest: PairTarget, link: WireListener, pair: PairMode = 'none'): ViewerWire {
   if (!pocket || !port) throw Error('应用连接组件未就绪')
   const id = crypto.randomUUID()
   if (active) post({ type: 'close', id: active.id })
-  active = { id, link }
   const privateTarget = isPrivateSite(dest.origin)
+  const internal = privateTarget && bundledRoute() !== 'system'
+  active = { id, link, internal, mobile: privateTarget }
   post({
     type: 'open',
     id,
@@ -391,7 +623,7 @@ export function pocketWire(dest: PairTarget, link: WireListener, pair: PairMode 
     fp: dest.fingerprint,
     target: dest.id,
     pair,
-    ...(privateTarget && bundledRoute() !== 'system' ? { internal: true } : {}),
+    ...(internal ? { internal: true } : {}),
   })
   return {
     send: (raw) => {

@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointer,
@@ -30,7 +31,7 @@ import type { Settings } from '../shared/config'
 import type { Notify } from './common'
 import { PrecisionPointer } from './PrecisionPointer'
 
-export type PointerMode = 'direct' | 'trackpad' | 'look' | 'precision'
+export type PointerMode = 'safe' | 'direct' | 'trackpad' | 'look' | 'precision'
 export type Pen = Pick<Drawing, 'color' | 'width'>
 export type ViewOptions = {
   dual?: DualLayout
@@ -49,7 +50,9 @@ type StageProps = {
   stage: RefObject<HTMLDivElement | null>
   pageUrl?: string
   exitPrecision: () => void
+  localPointer: boolean
   pointing: PointerMode
+  aim: RefObject<Position | undefined>
   speed: number
   pen?: Pen
   locked: boolean
@@ -64,6 +67,7 @@ type Contact = {
   initialY: number
   origin: Position
   pressed?: number
+  border?: boolean
   moved?: boolean
   multi?: boolean
 }
@@ -88,7 +92,9 @@ export function Stage({
   change,
   video,
   stage,
+  localPointer,
   pointing,
+  aim,
   speed,
   pen,
   locked,
@@ -100,6 +106,8 @@ export function Stage({
 }: StageProps) {
   const host = peer.role === 'host'
   const frame = useRef<HTMLDivElement>(null)
+  const marker = useRef<HTMLSpanElement>(null)
+  const fade = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [area, setArea] = useState({ width: 1, height: 1 })
   const [source, setSource] = useState({ width: 0, height: 0 })
   const [preview, setPreview] = useState(
@@ -139,6 +147,7 @@ export function Stage({
     !merged &&
     !snap.waitingFrame &&
     !snap.switchingPath &&
+    !info.recoveringUntil &&
     !needsPlay &&
     info.grants.control &&
     !info.paused &&
@@ -176,6 +185,42 @@ export function Stage({
       : source.height || Math.max(9, present?.height || 9)
   const size = fitSize(w, h, area.width, area.height, view.fit, view.zoom)
   const { dx, dy } = boundedOffset(area, size, view)
+  // Keep the local target in source coordinates. A resize or a pinch moves the
+  // video, but must not move the point that will receive the next button.
+  const paint = (p: Position) => {
+    const el = marker.current
+    if (!el) return
+    el.style.transform = 'translate3d(' + p.x * size.width + 'px,' + p.y * size.height + 'px,0)'
+    el.hidden = false
+  }
+  const hideTarget = () => {
+    clearTimeout(fade.current)
+    aim.current = undefined
+    if (marker.current) marker.current.hidden = true
+  }
+  const indicate = (p: Position) => {
+    aim.current = p
+    paint(p)
+    clearTimeout(fade.current)
+    if (pointing !== 'safe') fade.current = setTimeout(hideTarget, 700)
+  }
+  const place = (p: Position) => {
+    indicate(p)
+    peer.input({ t: 'move', ...p })
+  }
+  useLayoutEffect(() => {
+    if (!active || !aim.current) return
+    const x = (aim.current.x - 0.5) * size.width + dx
+    const y = (aim.current.y - 0.5) * size.height + dy
+    if (Math.abs(x) > area.width / 2 + 0.5 || Math.abs(y) > area.height / 2 + 0.5) {
+      keys.clearGroup('dock:')
+      hideTarget()
+    } else paint(aim.current)
+  }, [size.width, size.height, area.width, area.height, dx, dy, active])
+  useLayoutEffect(() => {
+    hideTarget()
+    return hideTarget
+  }, [info.selected, info.epoch, pointing, active])
   const canPan =
     enabled && !active && !pen && !merged && (size.width > area.width || size.height > area.height)
   const anchor = (origin: Position, mx: number, my: number, zoom = view.zoom) => {
@@ -317,6 +362,7 @@ export function Stage({
   useEffect(
     () =>
       keys.onReset(() => {
+        hideTarget()
         clearTimeout(rightTimer.current)
         contacts.current.clear()
         multi.current = undefined
@@ -377,13 +423,18 @@ export function Stage({
       document.removeEventListener('focusin', focus)
       release()
     }
-  }, [active, peer, keys, info.selected, pointing])
+  }, [active, peer, keys, info.selected, info.epoch, pointing])
   useEffect(() => {
     const node = frame.current
-    if (!node) return
+    const container = stage.current
+    if (!node || !container) return
     const wheel = (e: WheelEvent) => {
+      if (!(e.target instanceof Node)) return
+      const inside = node.contains(e.target)
+      if (!inside && e.target !== container) return
       e.preventDefault()
-      if (!enabled) return
+      if (!enabled || !shown || info.paused) return
+      if (!inside && !e.ctrlKey && active) return
       const scale = e.deltaMode === 1 ? 36 : e.deltaMode === 2 ? area.height : 1
       if (e.ctrlKey || !active) {
         if (e.ctrlKey) {
@@ -407,12 +458,21 @@ export function Stage({
         dy: clamped(e.deltaY * scale, -4096, 4096),
       })
     }
-    node.addEventListener('wheel', wheel, { passive: false })
-    return () => node.removeEventListener('wheel', wheel)
-  }, [active, view, dx, dy, area, w, h, enabled])
-  const point = (e: ReactPointer) =>
-    normalized(e.clientX, e.clientY, frame.current!.getBoundingClientRect())
-  const at = (e?: ReactPointer) => (e && !pointerLock && pointing === 'direct' ? point(e) : undefined)
+    container.addEventListener('wheel', wheel, { passive: false })
+    return () => container.removeEventListener('wheel', wheel)
+  }, [active, view, dx, dy, area, w, h, enabled, info.paused, shown])
+  const point = (e: ReactPointer) => {
+    const rect = frame.current!.getBoundingClientRect()
+    if (pointing !== 'safe' || !stage.current) return normalized(e.clientX, e.clientY, rect)
+    const limits = stage.current.getBoundingClientRect()
+    return normalized(
+      clamped(e.clientX, limits.left, limits.right),
+      clamped(e.clientY, limits.top, limits.bottom),
+      rect,
+    )
+  }
+  const at = (e?: ReactPointer) =>
+    e && !pointerLock && (pointing === 'direct' || pointing === 'safe') ? point(e) : undefined
   const button = (b: number, down: boolean, e?: ReactPointer) =>
     keys.set('surface:touch', down ? ['Mouse' + b] : [], at(e))
   const syncButtons = (e: ReactPointer) => keys.set('surface:mouse', mouseCodes(e.buttons), at(e))
@@ -430,7 +490,8 @@ export function Stage({
     }
   }
   function begin(e: ReactPointer<HTMLDivElement>) {
-    if (!enabled || info.paused || !shown) return
+    const border = e.currentTarget === stage.current
+    if (!enabled || info.paused || !shown || (border && (pen || e.pointerType !== 'touch'))) return
     e.preventDefault()
     if (!pointerLock) {
       try {
@@ -469,6 +530,7 @@ export function Stage({
       initialX: e.clientX,
       initialY: e.clientY,
       origin: point(e),
+      border,
     }
     map.set(e.pointerId, c)
     if (map.size >= 2) {
@@ -478,6 +540,8 @@ export function Stage({
         contact.pressed = undefined
         contact.multi = true
       }
+      // End a deliberate drag before handling a pinch with two fingers on the frame.
+      keys.clearGroup('dock:')
       const start = multiInfo()
       multi.current = {
         ...start,
@@ -485,11 +549,19 @@ export function Stage({
         zoomed: false,
         origin: normalized(start.mx, start.my, frame.current!.getBoundingClientRect()),
       }
-    } else if (active) {
+    } else if (active && !border) {
       const start = point(e)
+      if (pointing === 'safe') {
+        // Wait briefly for the second finger. Single taps commit on release.
+        rightTimer.current = setTimeout(() => {
+          if (!c.moved && !c.multi && map.get(e.pointerId) === c) place(start)
+        }, 110)
+        return
+      }
       rightTimer.current = setTimeout(() => {
         if (c.moved || c.multi || map.get(e.pointerId) !== c) return
         c.pressed = 2
+        if (pointing === 'direct') indicate(start)
         keys.set('surface:touch', ['Mouse2'], pointing === 'direct' ? start : undefined)
       }, 500)
     }
@@ -513,6 +585,7 @@ export function Stage({
       if (!active) return
       if (keys.holds('surface:mouse')) syncButtons(e)
       if (pointerLock) relative(e.movementX, e.movementY)
+      else if (pointing === 'safe') place(point(e))
       else if (pointing !== 'look') peer.input({ t: 'move', ...point(e) })
       return
     }
@@ -523,7 +596,7 @@ export function Stage({
       y = e.clientY - c.y
     c.x = e.clientX
     c.y = e.clientY
-    if (Math.hypot(c.x - c.initialX, c.y - c.initialY) > 6) {
+    if (Math.hypot(c.x - c.initialX, c.y - c.initialY) > (pointing === 'safe' ? 1 : 6)) {
       c.moved = true
       clearTimeout(rightTimer.current)
     }
@@ -533,7 +606,13 @@ export function Stage({
       const sx = now.mx - prev.mx,
         sy = now.my - prev.my
       if (Math.abs(now.d - prev.d) > Math.max(8, prev.d * 0.065)) prev.zoomed = true
-      if (prev.zoomed || prev.scale > 1 || !active) {
+      if (
+        prev.zoomed ||
+        prev.scale > 1 ||
+        !active ||
+        pointing === 'safe' ||
+        [...map.values()].some((v) => v.border)
+      ) {
         anchor(
           prev.origin,
           now.mx,
@@ -546,9 +625,13 @@ export function Stage({
       prev.my = now.my
       return
     }
-    if (c.multi || !c.moved) return
+    if (c.multi || !c.moved || c.border) return
     if (!active) {
       if (canPan) anchor(c.origin, e.clientX, e.clientY)
+      return
+    }
+    if (pointing === 'safe') {
+      place(point(e))
       return
     }
     if (pointing === 'direct') {
@@ -560,7 +643,7 @@ export function Stage({
           normalized(c.initialX, c.initialY, frame.current!.getBoundingClientRect()),
         )
       }
-      peer.input({ t: 'move', ...point(e) })
+      place(point(e))
     } else relative(x * 1.6, y * 1.6)
   }
   function finish(e: ReactPointer<HTMLDivElement>) {
@@ -583,9 +666,13 @@ export function Stage({
     }
     const c = contacts.current.get(e.pointerId)
     if (!c) return
-    if (active) {
-      if (c.pressed !== undefined) button(c.pressed, false, e)
+    if (active && !c.border) {
+      if (pointing === 'safe') {
+        if (e.type === 'pointercancel') keys.clearGroup('dock:')
+        else if (!c.multi) place(point(e))
+      } else if (c.pressed !== undefined) button(c.pressed, false, e)
       else if (!c.moved && !c.multi && e.type !== 'pointercancel') {
+        if (pointing === 'direct') indicate(point(e))
         button(0, true, e)
         button(0, false, e)
       }
@@ -608,10 +695,30 @@ export function Stage({
         'stage ' + (pen ? 'drawing ' : '') + (active ? 'interactive' : canPan ? 'pannable' : '')
       }
       onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) begin(e)
+      }}
+      onPointerMove={(e) => {
+        if (e.target === e.currentTarget && e.pointerType === 'touch') move(e)
+      }}
+      onPointerUp={(e) => {
+        if (e.target === e.currentTarget && e.pointerType === 'touch') finish(e)
+      }}
+      onPointerCancel={(e) => {
+        if (e.target === e.currentTarget && e.pointerType === 'touch') finish(e)
+      }}
+      onLostPointerCapture={(e) => {
+        if (e.target === e.currentTarget && contacts.current.delete(e.pointerId))
+          multi.current = undefined
+      }}
     >
       <div
         ref={frame}
-        className={'video-frame' + (stacked ? ' stacked' : '')}
+        className={
+          'video-frame' +
+          (stacked ? ' stacked' : '') +
+          (active && localPointer && pointing === 'direct' && !pointerLock ? ' local-pointer' : '')
+        }
         style={{ ...size, transform: 'translate(calc(-50% + ' + dx + 'px),calc(-50% + ' + dy + 'px))' }}
         onPointerDown={begin}
         onPointerMove={move}
@@ -631,10 +738,11 @@ export function Stage({
             contacts.current.delete(e.pointerId)
             multi.current = undefined
             keys.set('surface:touch', [])
+            keys.clearGroup('dock:')
           }
         }}
       >
-        <video ref={video} playsInline autoPlay muted={host} disableRemotePlayback />
+        {!snap.surface && <video ref={video} playsInline autoPlay muted={host} disableRemotePlayback />}
         {snap.surface && (
           <div className="stream-surface" ref={surface} role="img" aria-label="远程实时画面" />
         )}
@@ -698,6 +806,7 @@ export function Stage({
         >
           {ink}
         </svg>
+        <span className="aim-point" ref={marker} hidden aria-hidden="true" />
         {stacked && (
           <svg viewBox="500 0 500 1000" preserveAspectRatio="none" className="ink lower">
             {ink}

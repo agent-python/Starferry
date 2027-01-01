@@ -7,6 +7,9 @@ import type { DashboardProps } from './App'
 import { PairDevices } from './PairDevices'
 import { MobileSetup } from './MobileSetup'
 import { Field, Modal, Switch, reason, useNow } from './common'
+import { AwayCheck } from './AwayCheck'
+import { officialUpdates } from '../shared/companion'
+import { WakeGuide } from './WakeGuide'
 import './companion.css'
 
 type Props = Pick<DashboardProps, 'info' | 'share' | 'notice'>
@@ -132,8 +135,16 @@ export function Companion(props: Props) {
         }
       })
       .catch((e) => fail(reason(e)))
+    const timer = setInterval(() => {
+      void call({ type: 'status' })
+        .then((v) => {
+          if (live) set(v)
+        })
+        .catch(() => {})
+    }, 5000)
     return () => {
       live = false
+      clearInterval(timer)
     }
   }, [])
   async function run(a: Action) {
@@ -151,6 +162,9 @@ export function Companion(props: Props) {
       wait(false)
     }
   }
+  const [client, setClient] = useState<'RDP' | 'TigerVNC' | 'RustDesk'>('RDP')
+  const [target, setTarget] = useState(''),
+    [port, setPort] = useState('')
   const locked = busy || info.share.status !== 'off'
   const changed = origin !== state?.origin || auto !== state?.auto
   return (
@@ -158,7 +172,10 @@ export function Companion(props: Props) {
       <Devices {...props} />
       {info.os === 'win32' && state && (
         <>
-          <Field label="登录 Windows 后打开星渡" hint="只启动界面，不恢复远程控制权限。">
+          <Field
+            label="登录 Windows 后打开星渡"
+            hint="默认只打开界面。仅本机明确预约后可恢复一次本人手机待命。"
+          >
             <Switch
               label="登录后启动"
               checked={state.startup}
@@ -166,14 +183,16 @@ export function Companion(props: Props) {
               onChange={(enabled) => void run({ type: 'autostart', enabled })}
             />
           </Field>
+          <AwayCheck info={info} startup={state.startup} />
+          <WakeGuide locked={locked} />
           <h3>版本更新 · {info.version}</h3>
           {info.share.status !== 'off' && (
             <p className="note">请先关闭共享，再更改本机配置或启动独立串流。</p>
           )}
           <Field
-            label="可信下载站"
+            label="更新来源"
             block
-            hint="填写自己管理的官网根地址。只下载已核对大小和 SHA-256 的 Windows 压缩包，不自动运行。"
+            hint="官方更新会验证清单签名和文件内容。自建下载站仅支持手动保存安装文件。"
           >
             <input
               aria-label="可信下载站"
@@ -183,7 +202,15 @@ export function Companion(props: Props) {
               onChange={(e) => source(e.target.value)}
             />
           </Field>
-          <Field label="启动后和每天检查一次" hint="发现新版本时通过系统通知提醒。">
+          {origin !== officialUpdates && (
+            <button className="text-btn" disabled={locked} onClick={() => source(officialUpdates)}>
+              恢复官方地址
+            </button>
+          )}
+          <Field
+            label="启动后和每天检查一次"
+            hint="仅在应用运行时检查。发现新版本时显示系统通知和首页提示。"
+          >
             <Switch label="自动检查更新" checked={auto} disabled={locked} onChange={toggle} />
           </Field>
           <div className="inline wrap">
@@ -199,24 +226,101 @@ export function Companion(props: Props) {
               disabled={locked || changed || !origin}
               onClick={() => void run({ type: 'check' })}
             >
-              检查更新
+              {state.checking ? '正在检查…' : '检查更新'}
             </button>
+            {state.newer && state.installerBytes && state.latest && (
+              <button
+                className="primary"
+                disabled={locked || changed || state.checking}
+                onClick={() => void run({ type: 'install', version: state.latest! })}
+              >
+                {busy
+                  ? '正在处理…'
+                  : '下载并安装 ' +
+                    state.latest +
+                    ' · ' +
+                    (state.installerBytes / 1e6).toFixed(1) +
+                    ' MB'}
+              </button>
+            )}
+            {state.newer && state.deltaBytes && (
+              <button
+                className="primary"
+                disabled={locked || changed}
+                onClick={() => void run({ type: 'download', delta: true })}
+              >
+                下载增量包 · {(state.deltaBytes / 1e6).toFixed(2)} MB
+              </button>
+            )}
             {state.newer && (
               <button
                 className="primary"
                 disabled={locked || changed}
                 onClick={() => void run({ type: 'download' })}
               >
-                下载 {state.latest}
+                下载便携 ZIP · {state.latest}
               </button>
             )}
           </div>
+          {state.checkError && <small role="status">{state.checkError}</small>}
+          {state.newer && state.installerBytes && (
+            <small>下载后由你确认退出和安装。已有 MSI 安装版会原位升级，便携目录会保留。</small>
+          )}
           {state.checked && (
             <small>
               上次检查 {new Date(state.checked).toLocaleString()} ·{' '}
               {state.newer ? '发现新版本 ' + state.latest : '当前无需更新'}
             </small>
           )}
+          <h3>其他远程客户端</h3>
+          <p className="note">仅启动本机已安装的应用。请在对应应用内验证身份和结束连接。</p>
+          <div className="stack">
+            <select
+              aria-label="远程客户端"
+              value={client}
+              onChange={(e) => {
+                setClient(e.target.value as typeof client)
+                setPort('')
+                setTarget('')
+              }}
+            >
+              {['RDP', 'TigerVNC', 'RustDesk'].map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+            <input
+              aria-label="连接目标"
+              placeholder={client === 'RustDesk' ? '数字设备 ID' : '主机名或 IPv4'}
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              maxLength={253}
+            />
+            {client !== 'RustDesk' && (
+              <input
+                aria-label="端口"
+                type="number"
+                min={1}
+                max={65535}
+                placeholder={client === 'RDP' ? '默认 3389' : '默认 5900'}
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+              />
+            )}
+            <button
+              className="secondary"
+              disabled={locked || !target.trim()}
+              onClick={() =>
+                void run({
+                  type: 'viewer',
+                  client,
+                  target: target.trim(),
+                  port: port ? Number(port) : undefined,
+                })
+              }
+            >
+              打开 {client}
+            </button>
+          </div>
           <h3>原生游戏串流</h3>
           <p className="note">
             游戏电脑使用 Sunshine，本机使用 Moonlight。首次配对需在游戏电脑确认

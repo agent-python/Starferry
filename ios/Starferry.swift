@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WebKit
 
 @main
@@ -9,6 +10,11 @@ struct Starferry: App {
 struct Destination: Identifiable {
     let id = UUID()
     let url: URL
+    var serverOnly: String {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "" }
+        parts.fragment = nil
+        return parts.string ?? ""
+    }
     init?(_ raw: String) {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.count <= 1024,
@@ -55,6 +61,8 @@ enum ProfileExpiry {
 struct Home: View {
     @Environment(\.scenePhase) private var phase
     @State private var expiry = ProfileExpiry.current()
+    @AppStorage("savedServerOnly") private var savedServer = ""
+    @State private var remember = false
     @State private var input = ""
     @State private var destination: Destination?
     @State private var invalid = false
@@ -64,6 +72,15 @@ struct Home: View {
                 Section("连接电脑") {
                     SecureField("HTTPS 服务器地址或完整邀请链接", text: $input)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    PasteButton(payloadType: String.self) { values in
+                        input = values.first ?? ""
+                        invalid = Destination(input) == nil
+                    }
+                    Toggle("仅记住服务器地址，不保存邀请码", isOn: $remember)
+                    if let saved = Destination(savedServer), saved.url.fragment == nil {
+                        Button("填入 " + saved.serverOnly) { input = saved.serverOnly; invalid = false }
+                        Button("忘记此服务器", role: .destructive) { savedServer = ""; remember = false }
+                    }
                     if let target = Destination(input) {
                         Text("即将访问 " + (target.url.host ?? "")).foregroundColor(.secondary)
                     }
@@ -71,13 +88,19 @@ struct Home: View {
                         guard let target = Destination(input) else { invalid = true; return }
                         invalid = false
                         input = ""
+                        if remember { savedServer = target.serverOnly }
                         destination = target
                     }
                     if invalid { Text("请粘贴有效的星渡 HTTPS 根地址或邀请链接。").foregroundColor(.red) }
                 }
                 Section("首次使用") {
-                    Text("在电脑上开启跨网络共享，复制邀请到这里。核对域名后打开，在页面中申请连接。")
-                    Text("仅连接可信服务器。退出后不保留本次网页会话。")
+                    NavigationLink("查看图文步骤、续签与排错") {
+                        FirstUseGuide().navigationTitle("第一次使用").navigationBarTitleDisplayMode(.inline)
+                    }
+                    Text("1. 电脑打开「设置 → 网络」，保存星渡 HTTPS 信令服务地址。下载站不能代替信令服务。")
+                    Text("2. 电脑首页选「自托管跨网 → 开启共享 → 复制邀请链接」，将完整邀请私下发到手机。")
+                    Text("3. 先用 Safari 核对域名与证书。回到这里点粘贴，再点「打开星渡主控 → 申请连接」。")
+                    Text("4. 在电脑上核对申请人和权限后允许。试完请结束会话并关闭共享。")
                 }
                 Section("签名与续期") {
                     if let date = expiry {
@@ -115,6 +138,38 @@ struct Home: View {
     }
 }
 
+// The guide is shipped in the application. It never shares web session storage with the controller.
+struct FirstUseGuide: UIViewRepresentable {
+    func makeCoordinator() -> GuideDelegate { GuideDelegate() }
+    func makeUIView(context: Context) -> WKWebView {
+        let options = WKWebViewConfiguration()
+        options.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: options)
+        view.navigationDelegate = context.coordinator
+        if let file = Bundle.main.url(forResource: "first-use", withExtension: "html") {
+            view.loadFileURL(file, allowingReadAccessTo: file)
+        }
+        return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+    final class GuideDelegate: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = action.request.url else { decisionHandler(.cancel); return }
+            if url.isFileURL, url.lastPathComponent == "first-use.html" {
+                decisionHandler(.allow)
+                return
+            }
+            let sources = ["docs.sidestore.io", "faq.altstore.io", "sideloadly.io", "github.com"]
+            if action.navigationType == .linkActivated, url.scheme == "https",
+               let host = url.host, sources.contains(host), url.user == nil, url.password == nil {
+                UIApplication.shared.open(url)
+            }
+            decisionHandler(.cancel)
+        }
+    }
+}
+
 struct Viewer: View {
     let target: Destination
     @Environment(\.dismiss) private var dismiss
@@ -129,7 +184,7 @@ struct Viewer: View {
             Divider()
             if failed {
                 Spacer()
-                Text("无法加载，请检查网络、服务器地址和 HTTPS 证书。").padding()
+                Text("无法加载。先用 Safari 打开完整邀请，核对域名和 HTTPS 证书。如果只看到下载站，请向电脑端索取新的自托管跨网邀请。").padding()
                 Button("重试") { failed = false }
                 Spacer()
             } else {

@@ -74,13 +74,25 @@ export function InstallShortcut() {
   )
 }
 
+// Some browsers expose touch events but report zero contact points. Look at
+// the primary pointer, not viewport width or a secondary device on a laptop.
+function touchController() {
+  return (
+    !window.star &&
+    (pocket ||
+      navigator.maxTouchPoints > 0 ||
+      window.matchMedia('(pointer: coarse) and (hover: none)').matches)
+  )
+}
+
 type Lockable = ScreenOrientation & { lock?: (mode: 'landscape') => Promise<void> }
 export function useMobileView(
   shell: RefObject<HTMLDivElement | null>,
   active: boolean,
   notice: Notify,
 ) {
-  const mobile = !window.star && navigator.maxTouchPoints > 0
+  // Retain the session mode if the device rotates or a mouse connects mid-gesture.
+  const [mobile] = useState(touchController)
   const [awake, setAwake] = useState(false)
   const [keeping, setKeeping] = useState(false)
   const [landscape, setLandscape] = useState(false)
@@ -193,5 +205,5 @@ export function useMobileView(
       unlock()
     }
   }, [])
-  return { awake, keeping, setAwake, landscape, rotate, canWake, canRotate }
+  return { touch: mobile, awake, keeping, setAwake, landscape, rotate, canWake, canRotate }
 }

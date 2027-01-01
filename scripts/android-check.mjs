@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import QRCode from 'qrcode'
 import { unzipSync } from 'fflate'
 import { openBrowser, collect, eventually } from './browser.mjs'
-import { desktop, startServer, click, screenshot, waitMedia, button } from './harness.mjs'
+import { desktop, startServer, invitation, click, screenshot, waitMedia, button } from './harness.mjs'
 import { pocketName, checkContents } from './pocket-package.mjs'
 import { openTestInbox } from './android-storage.mjs'
 import { openTestWire, queryPair } from './android-transport.mjs'
@@ -45,6 +45,7 @@ const inbox = await openTestInbox(lifetime)
 const pieces = []
 let photo
 const wires = new Map()
+const wakeCalls = []
 const connections = []
 const switches = {}
 let accepted = 0,
@@ -53,6 +54,7 @@ let chooser = 'cancel',
   target = null,
   lastFile,
   opens = 0
+const dialTimes = []
 const emit = (packet) => p.evaluate((data) => window.testSend(data), packet)
 const tell = (id, type, offset) => emit({ type, id, offset })
 const chip = () => p.getByPlaceholder('粘贴电脑发来的完整邀请')
@@ -89,7 +91,13 @@ try {
   await p.exposeBinding('testNative', async (_source, msg) => {
     try {
       const { type, id, raw, value } = msg
-      if (['pair-check', 'pair-forget', 'pair-clear'].includes(type)) {
+      if (type === 'screen-mode') {
+        assert.deepEqual(Object.keys(msg).sort(), ['id', 'type'])
+        await emit({ id, type: 'screen-mode', raw: '1080 2400 120' })
+      } else if (type === 'local-wake') {
+        wakeCalls.push(msg)
+        await emit({ id, type: wakeCalls.length === 1 ? 'wake-cancelled' : 'wake-sent' })
+      } else if (['pair-check', 'pair-forget', 'pair-clear'].includes(type)) {
         const expires = queryPair(msg)
         await tell(id, 'pair-status', expires)
       } else if (type === 'open') {
@@ -118,6 +126,7 @@ try {
       } else if (type === 'send') {
         if (JSON.parse(raw).paired || JSON.parse(raw).remember) redacted = false
         sent.push(JSON.parse(raw).type)
+        if (sent.at(-1) === 'join') dialTimes.push(Date.now())
         wires.get(id)?.send(raw)
       } else if (type === 'close') {
         wires.get(id)?.close()
@@ -352,11 +361,16 @@ try {
   await waitMedia(p, 12)
   await screenshot(p, 'android-live')
   await click(p, '画面与声音')
+  await p.locator('.screen-facts').getByText('1080 × 2400 · 120 Hz', { exact: true }).waitFor()
+  await p.locator('.screen-facts').getByText('本机屏幕', { exact: true }).waitFor()
   assert.equal(await p.getByLabel('播放缓冲').inputValue(), '30')
   assert.equal(await p.getByLabel('分辨率上限').inputValue(), '720')
   await p.getByLabel('播放缓冲').selectOption('75')
   await click(p, '均衡')
+  await click(p, '放大')
   await click(p, '仅为这台设备保存')
+  assert.equal((await profile()).screen.zoom, 1.25)
+  assert.equal((await profile()).screen.touch, 'safe')
   assert.equal((await profile()).playout, 75)
   assert.equal((await profile()).mode, 'watch')
   assert.equal((await profile()).quality.height, 1080)
@@ -473,6 +487,7 @@ try {
   await waitMedia(p, 3)
   await click(p, '画面与声音')
   assert.equal(await p.getByLabel('播放缓冲').inputValue(), '75')
+  await p.locator('.zoom-line').filter({ hasText: '125%' }).waitFor()
   await click(p, '下次恢复默认设置')
   assert.equal(await profile(), undefined)
   await click(p, '收起面板')
@@ -491,7 +506,11 @@ try {
   await using.click()
   await p.getByPlaceholder('8 位临时验证码').waitFor()
   await using.click()
-  await click(p, '申请连接')
+  await click(p, '更换设备')
+  await button(p, '向家里的电脑免码申请').waitFor()
+  assert.ok(await p.locator('.pocket-book').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await screenshot(p, 'android-fast-apply')
+  await click(p, '向家里的电脑免码申请')
   await h.getByText(/配对时名称/).waitFor()
   assert.equal(await p.locator('video').count(), 0)
   assert.equal(await h.evaluate(async () => !!(await window.star.boot()).share.active), false)
@@ -533,6 +552,84 @@ try {
   await click(p, '移除收藏 家里的电脑')
   await click(p, '确认移除')
   await p.locator('.pocket-row').waitFor({ state: 'detached' })
+  // This suite adds two legitimate joins after five earlier attempts on the same
+  // simulated host. Wait for their ordinary per-origin rate-limit slots.
+  if (dialTimes.length >= 4) {
+    const wait = dialTimes.at(-4) + 62000 - Date.now()
+    if (wait > 0) await p.waitForTimeout(wait)
+  }
+  const savedList = () => p.evaluate(() => JSON.parse(localStorage.getItem('star.pocket.book') || '[]'))
+  const keep = p.getByRole('switch', { name: '记住这台电脑' })
+  const requestRemember = async () => {
+    await invite(await invitation(h))
+    await keep.waitFor()
+    assert.equal(await keep.isChecked(), false)
+    await keep.click()
+    await askPair.waitFor()
+    assert.equal(await askPair.isChecked(), false)
+    await click(p, '申请连接')
+    await button(h, '允许本次连接').waitFor()
+    assert.deepEqual(await savedList(), [])
+  }
+  await requestRemember()
+  await click(h, '拒绝')
+  await button(p, '申请连接').waitFor()
+  assert.deepEqual(await savedList(), [])
+  await click(p, '更换设备')
+  await requestRemember()
+  await click(h, '允许本次连接')
+  await waitMedia(p, 3)
+  const after = await savedList()
+  assert.equal(after.length, 1)
+  assert.deepEqual(Object.keys(after[0]).sort(), ['fingerprint', 'id', 'label', 'origin'])
+  await click(h, '结束会话')
+  await button(p, '更换设备').waitFor()
+  await click(p, '更换设备')
+  await click(p, '移除收藏 ' + after[0].label)
+  await click(p, '确认移除')
+  await p.locator('.pocket-row').waitFor({ state: 'detached' })
+  extraJoins += 2
+  // Only the local bridge is mocked. No test sends a broadcast or contacts
+  // this non-routable fixture. An invitation alone cannot initiate a wake.
+  const localInvite = new URL(url)
+  localInvite.hostname = '192.168.71.22'
+  const beforeWake = opens
+  await invite(localInvite.href)
+  await click(p, '收藏这台设备')
+  const wakeEditor = p.getByRole('dialog', { name: '收藏设备' })
+  await wakeEditor.getByLabel('备注名').fill('唤醒样例')
+  await wakeEditor.getByText('局域网唤醒设置').click()
+  const macInput = wakeEditor.getByLabel('网卡 MAC 地址')
+  await macInput.fill('ff:ff:ff:ff:ff:ff')
+  await click(wakeEditor, '保存收藏')
+  await p.getByText(/请检查电脑的网卡 MAC/).waitFor()
+  assert.equal(await wakeEditor.count(), 1)
+  await macInput.fill('02-ab-00-00-CD-11')
+  await click(wakeEditor, '保存收藏')
+  await click(p, '更换设备')
+  await p.locator('.pocket-row').click()
+  await button(p, '局域网唤醒').waitFor()
+  assert.equal(wakeCalls.length, 0)
+  await click(p, '局域网唤醒')
+  await p.getByText('已取消唤醒', { exact: true }).waitFor()
+  await click(p, '局域网唤醒')
+  await p.getByText(/已发送一个局域网唤醒包/).waitFor()
+  assert.equal(wakeCalls.length, 2)
+  for (const request of wakeCalls) {
+    assert.deepEqual(Object.keys(request).sort(), ['address', 'id', 'mac', 'type'])
+    assert.equal(request.address, '192.168.71.22')
+    assert.equal(request.mac, '02:AB:00:00:CD:11')
+  }
+  assert.equal(opens, beforeWake)
+  await click(p, '更换设备')
+  await invite(localInvite.href.replace(params.get('fp'), 'b'.repeat(64)))
+  await p.getByText(/收藏记录与新邀请/).waitFor()
+  assert.equal(await button(p, '局域网唤醒').count(), 0)
+  await click(p, '更换设备')
+  await click(p, '移除收藏 唤醒样例')
+  await click(p, '确认移除')
+  await p.locator('.pocket-row').waitFor({ state: 'detached' })
+  assert.ok(!(await p.evaluate(() => JSON.stringify(localStorage).includes('02:AB:00:00:CD:11'))))
   await click(p, '连接帮助')
   await click(p, '清除手机上的所有配对')
   await click(p, '确认清除配对')
@@ -560,6 +657,18 @@ try {
     resumeWire: true,
     returnFavorite: true,
     deviceProfile: true,
+    nativeModeFixture: '1080x2400, 120Hz',
+    restoreZoom: true,
+    approvedOnlyFavorite: true,
+    wake: {
+      mockBridge: true,
+      realDatagrams: 0,
+      cancelled: true,
+      confirmed: true,
+      noAutomaticVisit: true,
+      changedFingerprintBlocked: true,
+    },
+    quickPairRequest: true,
     globalUntouched: true,
     hangUp: true,
     pairing: {

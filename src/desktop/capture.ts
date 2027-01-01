@@ -8,6 +8,7 @@ import {
 import { randomUUID } from 'node:crypto'
 import { GRID, type Display, type StartInfo } from '../shared/protocol'
 import type { Bounds } from './input'
+import { detectPath, readPaths } from './display-paths'
 type CaptureTicket = {
   id: string
   source: Pick<DesktopCapturerSource, 'id' | 'name'>
@@ -25,6 +26,7 @@ export class Capture {
     private inputSupported: () => boolean,
     private current: () => StartInfo | undefined,
     private appFrameOnly = false,
+    private inputExe?: string,
   ) {}
   private async windows() {
     const sources = await desktopCapturer.getSources({
@@ -78,17 +80,22 @@ export class Capture {
               height: 900,
               kind: 'screen',
               name: '模拟显示器 2',
+              pathType: 'virtual',
+              refreshHz: 60,
               primary: false,
               canInput: true,
             },
           ]
-    const data = windows
-      ? await this.windows()
-      : await desktopCapturer.getSources({
-          types: ['screen'],
-          thumbnailSize: { width: 0, height: 0 },
-          fetchWindowIcons: false,
-        })
+    const [data, paths] = await Promise.all([
+      windows
+        ? this.windows()
+        : desktopCapturer.getSources({
+            types: ['screen'],
+            thumbnailSize: { width: 0, height: 0 },
+            fetchWindowIcons: false,
+          }),
+      !windows && this.inputExe ? readPaths(this.inputExe).catch(() => []) : Promise.resolve([]),
+    ])
     if (generation !== this.enumeration || this.current()) throw Error('共享范围已变化')
     this.sources.clear()
     if (windows)
@@ -112,10 +119,25 @@ export class Capture {
           all.find((m) => String(m.id) === d.display_id) ||
           (!d.display_id && all.length === 1 ? primary : undefined)
         const bounds = monitor ? this.physical(monitor) : undefined
+        const pathType = detectPath(paths, bounds)
+        const label =
+          pathType === 'virtual'
+            ? '虚拟显示器'
+            : pathType === 'indirect'
+              ? '间接显示器'
+              : pathType === 'mirror'
+                ? '镜像显示器'
+                : '显示器'
+        const refreshHz = Math.round(monitor?.displayFrequency || 0)
         return {
           id: d.id,
           kind: 'screen' as const,
-          name: ('显示器 ' + (index + 1) + (monitor?.label ? ' · ' + monitor.label : '')).slice(0, 120),
+          ...(pathType ? { pathType } : {}),
+          ...(refreshHz > 0 && refreshHz <= 1000 ? { refreshHz } : {}),
+          name: (label + ' ' + (index + 1) + (monitor?.label ? ' · ' + monitor.label : '')).slice(
+            0,
+            120,
+          ),
           primary: monitor?.id === primary.id,
           canInput: !!monitor && this.inputSupported(),
           ...(process.platform === 'linux' ? { textInput: false } : {}),

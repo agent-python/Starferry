@@ -18,10 +18,14 @@ export function phoneKit(resources: string, version: string): PhoneKit {
     if (!data || typeof data !== 'object') return entries
     for (const edition of editions) {
       const item = data[edition]
-      const name =
-        'Starferry-Android-' + (edition === 'private' ? 'Private-' : '') + version + '-preview.1.apk'
+      // The pinned ASAR manifest selects the preview revision. Rebuild the
+      // entire name from the desktop version, edition and a numeric revision.
+      if (typeof item?.name !== 'string') continue
+      const revision = /-preview\.([1-9]\d{0,4})\.apk$/.exec(item.name)?.[1]
+      if (!revision) continue
+      const prefix = edition === 'private' ? 'Starferry-Android-Private-' : 'Starferry-Android-'
+      const name = prefix + version + '-preview.' + revision + '.apk'
       if (
-        item &&
         item.name === name &&
         Number.isSafeInteger(item.bytes) &&
         item.bytes > 0 &&

@@ -60,7 +60,7 @@ fileBox.addEventListener('change', async () => {
   stop.hidden = progress.hidden = true
   const candidates = links.filter((a) => Number(a.dataset.bytes) === file.size)
   if (!candidates.length) {
-    message('大小不符。请选择原始 ZIP 或 APK，确认文件完整且版本一致。', 'bad')
+    message('大小不符。请选择原始发行包，确认文件完整且版本一致。', 'bad')
     return
   }
   progress.value = 0

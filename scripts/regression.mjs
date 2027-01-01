@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
 import {
   closeSync,
@@ -24,7 +25,8 @@ const add = (name, argv, seconds = 155, env = {}) => cases.push({ name, argv, se
 const tsx = ['--import', 'tsx']
 if (!flags.has('--skip-build')) add('build', ['scripts/build.mjs'])
 if (flags.has('--with-bridges')) add('network-build', ['scripts/network-build.mjs'], 1200)
-add('typecheck', ['node_modules/typescript/bin/tsc', '--noEmit'])
+const typescript = createRequire(import.meta.url).resolve('typescript/package.json')
+add('typecheck', [resolve(typescript, '../bin/tsc'), '--noEmit'])
 add('unit', [
   ...tsx,
   '--test',
@@ -77,6 +79,10 @@ add('precision', ['scripts/precision-check.mjs'])
 add('voice', ['scripts/voice-check.mjs'])
 add('record-loss', ['scripts/record-loss-check.mjs'])
 add('viewport', ['scripts/viewport-check.mjs'])
+add('mouse', ['scripts/mouse-check.mjs'], 190)
+add('desktop-tools', ['scripts/desktop-tools-check.mjs'], 195)
+if (process.platform === 'win32') add('window-command', ['scripts/window-command-check.mjs'], 55)
+add('virtual-screen', ['scripts/virtual-screen-check.mjs'], 175)
 add('split', ['scripts/split-check.mjs'])
 add('compact', ['scripts/compact-check.mjs'], 160)
 add('cover', ['scripts/cover-check.mjs'])
@@ -89,6 +95,8 @@ add('handbook', ['scripts/handbook-check.mjs'])
 add('library', ['scripts/library-check.mjs'])
 add('web-host', [...tsx, 'scripts/web-host-check.mjs'])
 add('network', [...tsx, 'scripts/network-check.mjs'])
+add('browser-rejoin', [...tsx, 'scripts/browser-rejoin.mjs'], 55)
+add('browser-private', [...tsx, 'scripts/browser-private-check.mjs', '--slow-start'], 90)
 add('relay', [...tsx, 'scripts/relay-check.mjs'])
 if (flags.has('--with-bridges')) {
   add('paired-path', ['scripts/paired-check.mjs'], 345)
@@ -133,7 +141,43 @@ if (flags.has('--with-private')) {
   add('android-private', ['scripts/android-build.mjs', '--private'], 165)
   add('android-private-verify', ['scripts/android-build.mjs', '--private', '--verify'], 100)
   add('private-path', [...tsx, 'scripts/embedded-check.mjs'], 175)
+  add(
+    'private-profile',
+    [...tsx, 'scripts/embedded-check.mjs', '--saved-profile', '--day', '--restart', '--video=avc'],
+    205,
+  )
+  add(
+    'private-wake',
+    [...tsx, 'scripts/embedded-check.mjs', '--wake', '--day', '--restart', '--video=avc'],
+    205,
+  )
+  if (flags.has('--with-avc')) {
+    for (const variant of ['motion', 'slow-motion'])
+      add(
+        'private-pointer-' + variant,
+        [...tsx, 'scripts/embedded-check.mjs', '--video=' + variant, '--pointer'],
+        175,
+      )
+  }
   add('private-pair', [...tsx, 'scripts/embedded-check.mjs', '--pair', '--slow'], 225)
+  add(
+    'private-rejoin',
+    [
+      ...tsx,
+      'scripts/embedded-check.mjs',
+      '--pair',
+      '--wait',
+      '--day',
+      '--switch',
+      '--departure',
+      '--restart',
+      '--delayed-close',
+      '--lost-wait',
+      '--lost-first',
+      '--route-gap',
+    ],
+    245,
+  )
   if (flags.has('--with-avc'))
     for (const video of ['avc', 'encode', 'decode', 'legacy', 'decline', 'motion', 'slow-motion'])
       add('private-video-' + video, [...tsx, 'scripts/embedded-check.mjs', '--video=' + video], 160)

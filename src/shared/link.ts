@@ -11,7 +11,7 @@ import {
 } from './protocol'
 
 import { isBrowserOrigin, isLocalIp, isMeshIp } from './config'
-import type { TravelChallenge, TravelProof } from './travel'
+import { ReturnIssue, viewerExpiry, type TravelChallenge, type TravelProof } from './travel'
 
 export function canHoldInvitation(origin?: string) {
   if (!origin) return false
@@ -100,11 +100,13 @@ export class ViewerLink {
   private waitingForTicket = false
   // A pending request is not an approved session. It has a separate,
   // single-use token and no media, grants or ordinary resume ticket.
-  private hold?: { id: string; token: string; until: number }
+  private hold?: { id: string; token: string; until: number; receipt?: string; sent?: boolean }
+  private firstReply?: { token: string; until: number; sent?: boolean }
   private state?: State
   private closed = false
   private until = 0
   private challenged = false
+  private proof?: AbortController
   private returnUntil = 0
   private returnSent = false
   private attempt = 0
@@ -116,6 +118,8 @@ export class ViewerLink {
   private routeTimeout = 6_500
   private healthTimer?: ReturnType<typeof setTimeout>
   private recover?: (message: string) => void
+  private switchTimer?: ReturnType<typeof setTimeout>
+  private nextSwitchProbe = 0
   private nextSeq = 0
   private confirmed = 0
   private sentAt = 0
@@ -129,7 +133,7 @@ export class ViewerLink {
     private remember?: (pass: PairPass, info: StartInfo) => void,
     private origin?: string,
     private travel?: {
-      prove?: (question: TravelChallenge) => Promise<TravelProof>
+      prove?: (question: TravelChallenge, signal: AbortSignal) => Promise<TravelProof>
       save?: (info: StartInfo) => Promise<boolean>
     },
   ) {
@@ -147,6 +151,7 @@ export class ViewerLink {
       !request.holdRequest &&
       canHoldInvitation(origin)
     ) {
+      this.request = { ...request, waitForRelease: true }
       this.returnUntil = Date.now() + RECOVER_MS
       this.deadline = setTimeout(() => this.end('外出连接超时，请检查两端专网后重新连接'), RECOVER_MS)
     }
@@ -182,7 +187,12 @@ export class ViewerLink {
     this.healthTimer = setTimeout(this.checkPath, 2000)
     this.send({ type: 'heartbeat', id, seq: ++this.nextSeq })
   }
+  private clearSwitch() {
+    clearTimeout(this.switchTimer)
+    this.switchTimer = undefined
+  }
   private monitor() {
+    this.clearSwitch()
     if (!this.recover || !(this.hold || (this.resume && this.state))) return
     this.confirmed = this.nextSeq
     this.validatedAt = Date.now()
@@ -192,8 +202,14 @@ export class ViewerLink {
     clearTimeout(this.healthTimer)
     this.healthTimer = setTimeout(this.checkPath, 1200)
   }
-  networkChanged() {
-    if (this.closed || !(this.hold || (this.resume && this.state))) return
+  networkChanged(handover = false) {
+    if (this.closed) return
+    if (this.returnUntil && this.timer && !this.wire && Date.now() < this.returnUntil) {
+      clearTimeout(this.timer)
+      this.open()
+      return
+    }
+    if (!(this.firstReply || this.hold || (this.resume && this.state))) return
     if (this.until) {
       if (!this.wire && this.timer && Date.now() < this.until) {
         clearTimeout(this.timer)
@@ -201,8 +217,27 @@ export class ViewerLink {
       }
       return
     }
-    if (!this.recover || Date.now() - this.sentAt < 600) return
-    this.checkPath()
+    if (!this.recover) return
+    const now = Date.now()
+    if (handover && !this.switchTimer && now >= this.nextSwitchProbe) {
+      // A validated Android handover can leave a silent, half-open socket.
+      // An old queued 'alive' reply cannot vouch for the new route.
+      this.confirmed = this.nextSeq
+      const floor = this.nextSeq + 1
+      const recover = this.recover
+      this.nextSwitchProbe = now + 1500
+      this.switchTimer = setTimeout(() => {
+        this.switchTimer = undefined
+        if (this.closed || this.until || this.recover !== recover || this.confirmed >= floor) return
+        // A suspended event loop can dispatch this timer ahead of a valid
+        // queued response. Leave the normal heartbeat watchdog in charge.
+        const elapsed = Date.now() - now
+        if (elapsed >= 2800 && elapsed < 4600) recover('手机网络已切换，正在重新建立连接')
+      }, 2800)
+      this.checkPath()
+      return
+    }
+    if (now - this.sentAt >= 600) this.checkPath()
   }
   private open() {
     if (this.closed) return
@@ -212,11 +247,15 @@ export class ViewerLink {
     const retry = (msg: string) => {
       if (!current()) return
       this.generation++
+      this.proof?.abort()
+      this.proof = undefined
       clearTimeout(this.handshake)
       clearTimeout(this.healthTimer)
+      this.clearSwitch()
       this.wire?.close()
       this.wire = undefined
-      if (!this.hold && (!this.resume || !this.state)) {
+      if (this.firstReply?.sent) return this.end('电脑无法恢复原申请，请重新扫码')
+      if (!this.firstReply && !this.hold && (!this.resume || !this.state)) {
         const wait = this.attempt === 0 ? 650 : 1900
         if (!this.returnSent || this.attempt >= 2 || Date.now() + wait >= this.returnUntil)
           return this.end(msg)
@@ -227,11 +266,15 @@ export class ViewerLink {
         return
       }
       if (!this.until) {
-        const left = this.hold ? Math.min(RECOVER_MS, this.hold.until - Date.now()) : RECOVER_MS
-        if (left <= 0) return this.end('本机未在 60 秒内确认，请重新申请')
+        const pending = this.hold || this.firstReply
+        const left = pending ? Math.min(RECOVER_MS, pending.until - Date.now()) : RECOVER_MS
+        if (left <= 0)
+          return this.end(
+            this.hold ? '本机未在 60 秒内确认，请重新申请' : '电脑无法恢复原申请，请重新扫码',
+          )
         this.until = Date.now() + left
         this.deadline = setTimeout(() => this.end('恢复连接超时，请重新连接'), left)
-        if (this.hold) this.onMessage({ type: 'waiting', until: this.until, recovering: true })
+        if (pending) this.onMessage({ type: 'waiting', until: this.until, recovering: true })
         else if (this.state)
           this.onMessage({ ...this.state, paused: true, recoveringUntil: this.until })
       }
@@ -242,7 +285,29 @@ export class ViewerLink {
       this.wire = this.factory({
         opened: () => {
           if (!current()) return
-          if (!this.hold && !this.resume) {
+          if (!this.firstReply && !this.hold && !this.resume) {
+            const request = this.request
+            if (
+              request.holdRequest &&
+              request.stream &&
+              request.target &&
+              request.code &&
+              !request.paired &&
+              !request.returnTo &&
+              canHoldInvitation(this.origin)
+            ) {
+              // Retain a random, in-memory lookup key instead of the invitation.
+              // If the very first waiting reply is lost, never replay the code.
+              const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+                .replaceAll('+', '-')
+                .replaceAll('/', '_')
+                .replace(/=+$/, '')
+              this.firstReply = { token, until: Date.now() + RECOVER_MS }
+              this.request = { ...request, code: '', paired: undefined }
+              clearTimeout(this.handshake)
+              this.handshake = setTimeout(() => retry('电脑未回复连接申请'), 8500)
+              return this.wire?.send(JSON.stringify({ ...request, waitKey: token }))
+            }
             if (this.returnUntil) {
               if (Date.now() >= this.returnUntil) return this.end('外出连接超时，请重新连接')
               this.returnSent = true
@@ -258,10 +323,28 @@ export class ViewerLink {
             clearTimeout(this.handshake)
             this.handshake = setTimeout(() => retry('电脑未及时确认恢复请求'), 6500)
           }
+          if (this.firstReply) {
+            if (!this.until || this.firstReply.sent) return
+            this.firstReply.sent = true
+            return this.wire?.send(
+              JSON.stringify({
+                type: 'recoverRequest',
+                target: this.request.target,
+                token: this.firstReply.token,
+              }),
+            )
+          }
           if (this.hold) {
-            const { id, token } = this.hold
+            const { id, token, receipt, sent } = this.hold
+            this.hold.sent = true
             this.wire?.send(
-              JSON.stringify({ type: 'continueRequest', id, target: this.request.target, token }),
+              JSON.stringify({
+                type: 'continueRequest',
+                id,
+                target: this.request.target,
+                token,
+                ...(sent && receipt ? { receipt } : {}),
+              }),
             )
             return
           }
@@ -291,6 +374,7 @@ export class ViewerLink {
               // On the ordered socket, an answer to a newer probe proves
               // that the host already received the storage confirmation.
               if (this.saved && m.seq > this.saved.sentAfter) this.saved = undefined
+              this.clearSwitch()
               this.confirmed = m.seq
               this.validatedAt = Date.now()
               this.allowedFreshProbe = true
@@ -299,9 +383,17 @@ export class ViewerLink {
           }
           if (m.type === 'waiting') {
             if (this.state) return
+            if (m.previous) {
+              if (!this.returnUntil || !this.returnSent || this.challenged || this.hold || m.hold)
+                return this.end('外出连接状态不匹配，请重新连接')
+              // The release wait does not restart the 25 s return deadline.
+              clearTimeout(this.handshake)
+              return this.onMessage({ type: 'waiting', previous: true, until: this.returnUntil })
+            }
             if (!m.hold) {
               if (this.hold || this.until) return this.end('电脑无法恢复原申请，请重新扫码')
-              if (this.returnUntil && this.challenged) clearTimeout(this.handshake)
+              if (this.firstReply || (this.returnUntil && this.challenged)) clearTimeout(this.handshake)
+              this.firstReply = undefined
               return this.onMessage({ type: 'waiting', until: this.returnUntil || Date.now() + 60000 })
             }
             const prior = this.hold
@@ -314,13 +406,14 @@ export class ViewerLink {
               this.request.returnTo ||
               !this.request.target ||
               (prior && (!this.until || prior.id !== m.hold.id || prior.token === m.hold.token)) ||
-              (this.until && !prior)
+              (this.until && !prior && !this.firstReply?.sent)
             )
               return this.end('等待确认的连接身份不匹配，请使用新邀请')
             const until = Math.min(prior?.until ?? Infinity, now + m.hold.remainingMs)
             if (until <= now) return this.end('等待确认的连接已过期，请重新申请')
             this.request = { ...this.request, code: '', paired: undefined }
-            this.hold = { id: m.hold.id, token: m.hold.token, until }
+            this.firstReply = undefined
+            this.hold = { id: m.hold.id, token: m.hold.token, until, receipt: m.holdReceipt }
             this.attempt = 0
             this.until = 0
             clearTimeout(this.handshake)
@@ -341,18 +434,32 @@ export class ViewerLink {
             )
               return this.end('外出访问身份不匹配')
             this.challenged = true
+            const proof = (this.proof = new AbortController())
             void this.travel
-              .prove(m)
+              .prove(m, proof.signal)
               .then((answer) => {
-                if (current() && !this.state) this.send(answer)
+                if (!current() || this.state || proof.signal.aborted) return
+                if (this.returnUntil && Date.now() >= this.returnUntil)
+                  return this.end('外出连接超时，请重新连接')
+                this.send(answer)
               })
-              .catch(() => {
-                if (current()) this.end('无法使用此设备上的授权，请回到电脑重新连接')
+              .catch((error) => {
+                if (!current() || this.state || proof.signal.aborted) return
+                if (error instanceof ReturnIssue) {
+                  if (error.kind === 'route') return retry(error.message)
+                  return this.end(error.message)
+                }
+                this.end('无法使用此设备上的授权，请回到电脑重新连接')
               })
             return
           }
           if (m.type === 'start') {
             if (this.state) return this.end('会话身份冲突')
+            if (this.firstReply) {
+              if (this.until) return this.end('电脑无法恢复原申请，请重新扫码')
+              this.firstReply = undefined
+              clearTimeout(this.handshake)
+            }
             if (this.hold) {
               if (
                 this.until ||
@@ -379,6 +486,12 @@ export class ViewerLink {
                 hostId !== this.request.target)
             )
               return this.end('电脑未能确认外出授权')
+            if (travel) {
+              const now = Date.now()
+              const expires = viewerExpiry(travel, m.info.since, now)
+              if (expires <= now) return this.end('外出授权已过期，请在电脑旁重新申请')
+              travel.expires = expires
+            }
             if (travel && !this.request.returnTo) {
               if (
                 travel.returning ||
@@ -403,6 +516,8 @@ export class ViewerLink {
               this.returnUntil = 0
               this.attempt = 0
             }
+            this.proof?.abort()
+            this.proof = undefined
             this.travel = undefined
             if (
               m.pass &&
@@ -478,9 +593,11 @@ export class ViewerLink {
       this.closed ||
       p.data.type === 'join' ||
       p.data.type === 'resume' ||
+      p.data.type === 'recoverRequest' ||
       p.data.type === 'continueRequest'
     )
       return
+    if (this.firstReply && p.data.type !== 'leave') return
     if (this.hold && p.data.type !== 'heartbeat' && p.data.type !== 'leave') return
     const raw = JSON.stringify(p.data)
     if (this.until && p.data.type === 'signal') {
@@ -494,13 +611,17 @@ export class ViewerLink {
     this.generation++
     clearTimeout(this.timer)
     clearTimeout(this.healthTimer)
+    this.clearSwitch()
     this.recover = undefined
     clearTimeout(this.deadline)
     clearTimeout(this.handshake)
     this.hold = undefined
+    this.firstReply = undefined
     this.resume = undefined
     this.receipt = undefined
     this.waitingForTicket = false
+    this.proof?.abort()
+    this.proof = undefined
     this.travel = undefined
     this.saved = undefined
     this.state = undefined

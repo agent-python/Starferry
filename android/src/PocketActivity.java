@@ -16,6 +16,7 @@ import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import java.net.Inet4Address;
 import android.os.Build;
 import android.os.Bundle;
@@ -46,6 +47,8 @@ public final class PocketActivity extends Activity {
     private static final int CAMERA=71;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService dialer=Executors.newSingleThreadExecutor();
+    private final PocketWake localWake=new PocketWake(this,dialer);
+    boolean mayWake(){return ready&&foreground()&&!session&&signal==null&&!finding&&!scanning;}
     private PocketNetwork network;
     private final Runnable stopPrivate=()->{
         if(!foreground()&&network!=null&&!this.documents.picker())network.stop();
@@ -54,7 +57,7 @@ public final class PocketActivity extends Activity {
         if(!foreground()&&this.session&&!this.documents.picker()){
             send("exit",null,null,null,0);
             stopSignal();
-            session=false;
+            setSession(false);
         }
         if(!foreground()&&network!=null&&!this.documents.picker()){
             // Permit a round trip to the sign-in browser. Do not maintain a
@@ -76,62 +79,86 @@ public final class PocketActivity extends Activity {
     private String signalId;
     private String sharedText;
     private boolean ready;
+    private PocketUpdates updates;
+    boolean updateIdle(){return ready&&foreground()&&!session&&signal==null&&!scanning&&!finding&&page!=null;}
+    boolean mayUpdate(){return updateIdle()&&hasWindowFocus();}
+    void updateReport(String status){send("release-state",null,status,null,0);}
     private boolean visible;
     private boolean session;
+    private DisplayRecovery displayRecovery;
+    private void setSession(boolean value){
+        session=value;
+        if(value)localWake.cancel();
+        if(displayRecovery!=null)displayRecovery.session(value);
+    }
     private long lastTap;
     private boolean fullscreen;
     private boolean finding;
-    // Only a coarse, transient description of the current default route is
-    // shared with our own WebView. No SSID, carrier name or IP address.
-    private ConnectivityManager.NetworkCallback routeObserver;
-    private String route;
-    private void watchRoute(){
-        if(routeObserver!=null)return;
+    // Observe the default Android network for ordinary connections. A
+    // bundled node independently follows the best INTERNET + NOT_VPN path.
+    // Observers do not request, bind, or otherwise change the system route.
+    private RouteObserver systemRoute,physicalRoute;
+    private final class RouteObserver extends ConnectivityManager.NetworkCallback {
+        final ConnectivityManager manager;
+        final RouteSample<Network> sample;
+        RouteObserver(ConnectivityManager manager,boolean physical){
+            this.manager=manager;
+            String event=physical?"private-route":"route";
+            sample=new RouteSample<>(physical,value->send(event,null,value,null,0));
+        }
+        @Override public void onAvailable(Network net){sample.available(net);}
+        @Override public void onCapabilitiesChanged(Network net,NetworkCapabilities caps){
+            sample.capabilities(net,
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+        }
+        @Override public void onLost(Network net){sample.lost(net);}
+        void close(){
+            sample.close();
+            try {manager.unregisterNetworkCallback(this);}catch(RuntimeException ignored){ }
+        }
+    }
+    private RouteObserver watchRoute(boolean physical){
         ConnectivityManager manager=getSystemService(ConnectivityManager.class);
-        if(manager==null)return;
-        ConnectivityManager.NetworkCallback observer=new ConnectivityManager.NetworkCallback(){
-            private Network current;
-            private boolean fresh;
-            @Override public void onAvailable(Network network){
-                if(routeObserver!=this)return;
-                current=network;
-                fresh=true;
-            }
-            @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities caps){
-                if(routeObserver!=this || !network.equals(current))return;
-                int mask=1;
-                if(caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))mask|=2;
-                if(caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))mask|=4;
-                if(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))mask|=8;
-                if(!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))mask|=16;
-                if(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))mask|=32;
-                String next=String.valueOf(mask);
-                if(fresh || !next.equals(route)){
-                    route=next;
-                    fresh=false;
-                    send("route",null,next,null,0);
-                }
-            }
-            @Override public void onLost(Network network){
-                if(routeObserver!=this || !network.equals(current))return;
-                current=null;
-                route="0";
-                send("route",null,route,null,0);
-            }
-        };
-        routeObserver=observer;
-        try { manager.registerDefaultNetworkCallback(observer,ui); }
-        catch (RuntimeException unavailable) { routeObserver=null; }
+        RouteObserver observer=manager==null?null:new RouteObserver(manager,physical);
+        if(observer==null){
+            send(physical?"private-route":"route",null,"0",null,0);
+            return null;
+        }
+        observer.sample.report();
+        try {
+            if(physical && Build.VERSION.SDK_INT>=31){
+                NetworkRequest request=new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .build();
+                manager.registerBestMatchingNetworkCallback(request,observer,ui);
+            }else if(!physical)manager.registerDefaultNetworkCallback(observer,ui);
+            else return null;
+            return observer;
+        }catch(RuntimeException unavailable){
+            observer.close();
+            return null;
+        }
+    }
+    private void syncPhysicalRoute(String state){
+        boolean active=visible && network!=null && ("online".equals(state)||"starting".equals(state));
+        if(active){
+            if(physicalRoute==null)physicalRoute=watchRoute(true);
+        }else if(physicalRoute!=null){
+            physicalRoute.close();
+            physicalRoute=null;
+            send("private-route",null,"0",null,0);
+        }
     }
     private void forgetRoute(){
-        ConnectivityManager.NetworkCallback observer=routeObserver;
-        routeObserver=null;
-        route=null;
-        if(observer==null)return;
-        try {
-            ConnectivityManager manager=getSystemService(ConnectivityManager.class);
-            if(manager!=null)manager.unregisterNetworkCallback(observer);
-        } catch(RuntimeException ignored) { }
+        if(systemRoute!=null)systemRoute.close();
+        if(physicalRoute!=null)physicalRoute.close();
+        systemRoute=null;
+        physicalRoute=null;
     }
     private void showPrivateNetwork(boolean download){
         if(!foreground() || session || signal!=null || page==null || !hasWindowFocus())return;
@@ -148,10 +175,15 @@ public final class PocketActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        updates=new PocketUpdates(this);
+        displayRecovery=new DisplayRecovery(this);
         documents=new PocketDocuments(this);
         if(!getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)){
             network=PhoneFactory.create(this,stateName->ui.post(()->{
-                if(network!=null)send("private-state",network.scope(),stateName,null,0);
+                if(network!=null){
+                    syncPhysicalRoute(stateName);
+                    send("private-state",network.scope(),stateName,null,0);
+                }
             }));
         }
         pairs=new PairVault(new java.io.File(getNoBackupFilesDir(),"lan-pairs"),new DeviceKey());
@@ -279,6 +311,7 @@ public final class PocketActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
         super.onRequestPermissionsResult(code,perms,results);
+        if(code==PocketUpdates.NOTIFICATION_REQUEST){updates.onPermission();return;}
         PermissionRequest pending=permission;
         if(code!=requesting||pending==null)return;
         permission=null;
@@ -309,13 +342,14 @@ public final class PocketActivity extends Activity {
         page.postWebMessage(new WebMessage("starferry-pocket-v1",new WebMessagePort[]{ports[1]}),Uri.parse(LocalSite.ORIGIN));
     }
     void detach(){
+        localWake.cancel();
         ready=false;
         scanner(false);
         stopSignal();
         if(bridge!=null){bridge.close();bridge=null;}
         if(permission!=null){permission.deny();permission=null;}
         if(documents!=null)documents.clear();
-        session=false;
+        setSession(false);
         awake(false);orient(false);
         if(fullscreen)full(false);
     }
@@ -338,7 +372,11 @@ public final class PocketActivity extends Activity {
         if("ready".equals(type)){
             if(ready)return;
             ready=true;
-            if(route!=null)send("route",null,route,null,0);
+            updates.report();
+            if(displayRecovery.software||(page!=null&&page.isAttachedToWindow()&&!page.isHardwareAccelerated()))
+                send("software-display",null,null,null,0);
+            if(systemRoute!=null)systemRoute.sample.report();
+            if(physicalRoute!=null)physicalRoute.sample.report();
             if(network!=null)send("private-state",network.scope(),network.state(),null,0);
             if(getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)){
                 if(page!=null)page.requestFocus();
@@ -349,6 +387,7 @@ public final class PocketActivity extends Activity {
         if(!ready)return;
         boolean value=item.optBoolean("value",false);
         switch(type){
+            case "release-action":updates.action(item.optString("action"));return;
             case "dispose":detach();return;
             case "private-action":
                 if(network!=null&&foreground()&&hasWindowFocus()&&!session&&signal==null)
@@ -368,7 +407,7 @@ public final class PocketActivity extends Activity {
                 }
                 return;
             case "session":
-                session=value;
+                setSession(value);
                 if(value)scanner(false);
                 if(!value){documents.endSession();awake(false);orient(false);if(fullscreen)full(false);}
                 return;
@@ -381,10 +420,15 @@ public final class PocketActivity extends Activity {
         String id=item.optString("id","");
         if(!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))return;
         switch(type){
+            case "screen-mode":displayMode(id);return;
+            case "local-wake":
+                if(item.length()==4)localWake.ask(id,item.getString("address"),item.getString("mac"));
+                else reply("wake-error",id,"唤醒信息不完整",0);
+                return;
             case "nearby":findComputers(id);return;
             case "pair-check":case "pair-forget":case "pair-clear":
                 pairAction(id,type,item);return;
-            case "open":connect(id,item.getString("origin"),item.getString("fp"),
+            case "open":localWake.cancel();connect(id,item.getString("origin"),item.getString("fp"),
                 item.optString("target",""),item.optString("pair","none"),item.optBoolean("internal",false));return;
             case "send":
                 if(id.equals(signalId)&&signal!=null)signal.send(item.getString("raw"));
@@ -399,6 +443,24 @@ public final class PocketActivity extends Activity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private void displayMode(String id) {
+        // Read dimensions and refresh only. Display identities, positions
+        // and app contents are never needed or sent to another endpoint.
+        String answer=null;
+        if(foreground())try{
+            android.view.Display screen=Build.VERSION.SDK_INT>=30?getDisplay():getWindowManager().getDefaultDisplay();
+            if(screen!=null){
+                android.view.Display.Mode mode=screen.getMode();
+                int w=mode.getPhysicalWidth(), h=mode.getPhysicalHeight();
+                int rotation=screen.getRotation();
+                boolean rotated=rotation==android.view.Surface.ROTATION_90||rotation==android.view.Surface.ROTATION_270;
+                int hz=Math.round(screen.getRefreshRate());
+                answer=(rotated?h:w)+" "+(rotated?w:h)+" "+(hz>0&&hz<=1000?hz:0);
+            }
+        }catch(RuntimeException ignored){}
+        send("screen-mode",id,answer,null,0);
+    }
     private void findComputers(String id){
         if(session||signal!=null||!foreground()||finding||scanning){
             reply("nearby-error",id,"请回到首页，等待上一次查找结束",0);return;
@@ -541,12 +603,18 @@ public final class PocketActivity extends Activity {
     }
     @Override protected void onStart(){
         super.onStart();visible=true;
+        updates.start();
         ui.removeCallbacks(dormant);
         ui.removeCallbacks(stopPrivate);
         if(network!=null)send("private-state",network.scope(),network.state(),null,0);
-        watchRoute();
+        if(systemRoute==null)systemRoute=watchRoute(false);
+        if(network!=null)syncPhysicalRoute(network.state());
         if(page!=null)page.onResume();
         send("visible",null,null,null,0);
+    }
+    @Override protected void onPause(){
+        localWake.cancel();
+        super.onPause();
     }
     @Override protected void onStop(){
         visible=false;
@@ -559,6 +627,7 @@ public final class PocketActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        updates.close();
         forgetRoute();
         ui.removeCallbacksAndMessages(null);
         detach();

@@ -283,6 +283,30 @@ const result = spawnSync(
   { encoding: 'utf8', windowsHide: true, timeout: 90000 },
 )
 assert.equal(result.status, 0, result.stderr || result.error?.message || 'Startup failed')
+// If the desktop parser silently ignores a newer preview name, an ordinary
+// startup check will see an empty kit and pass. Exercise each pinned edition
+// against a same-size dummy in the disposable extraction only.
+const checkedPhoneEditions = []
+for (const [edition, { name, sha256 }] of Object.entries(expected)) {
+  const local = join(app, '安卓手机', name)
+  assert.ok(local.startsWith(fresh + sep))
+  assert.equal(realpathSync(local), local)
+  assert.equal(lstatSync(local).nlink, 1)
+  const bytes = readFileSync(local)
+  assert.equal(hash(bytes), sha256)
+  try {
+    writeFileSync(local, Buffer.alloc(bytes.length))
+    const check = spawnSync(
+      exe,
+      ['--verify-package', '--user-data-dir=' + join(fresh, 'check-' + edition)],
+      { encoding: 'utf8', windowsHide: true, timeout: 30000 },
+    )
+    assert.equal(check.status, 22, 'Desktop must reject a modified ' + edition + ' APK')
+    checkedPhoneEditions.push(edition)
+  } finally {
+    writeFileSync(local, bytes)
+  }
+}
 mkdirSync('test-results', { recursive: true })
 writeFileSync(
   'test-results/archive-verify.json',
@@ -297,6 +321,7 @@ writeFileSync(
       fuses: true,
       extractedStartup: true,
       practiceMediaAndInput: true,
+      checkedPhoneEditions,
     },
     null,
     2,

@@ -75,13 +75,16 @@ export function PhonePath({
   busy: boolean
   working: (v: boolean) => void
 }) {
-  const route = useSyncExternalStore(observeRoute, pocketRoute)
   const check = useRef<AbortController | undefined>(undefined)
   const [result, show] = useState<CheckResult>()
   const trusted = isBrowserOrigin(dest.origin)
   const mesh = trusted || isMeshIp(new URL(dest.origin).hostname)
   const state = useSyncExternalStore(observePrivate, privateState)
   const internal = mesh && bundledRoute(state) === 'internal'
+  const route = useSyncExternalStore(
+    (cb) => observeRoute(cb, internal),
+    () => pocketRoute(internal),
+  )
   const waiting = mesh && bundledRoute(state) === 'waiting'
   const title = internal ? '内置专网 · ' + (routeText(route) || '已接入') : routeText(route)
   const canStart = mesh && state && bundledRoute(state) === 'system'
@@ -103,15 +106,15 @@ export function PhonePath({
       show(undefined)
     }
     window.addEventListener('star-pocket-hidden', invalidate)
-    window.addEventListener('star-pocket-route', invalidate)
+    const off = observeRoute(invalidate, internal)
     window.addEventListener('star-private-state', invalidate)
     return () => {
       window.removeEventListener('star-pocket-hidden', invalidate)
-      window.removeEventListener('star-pocket-route', invalidate)
+      off()
       window.removeEventListener('star-private-state', invalidate)
       cancel()
     }
-  }, [working])
+  }, [working, internal])
   const run = async () => {
     if (check.current) {
       check.current.abort()

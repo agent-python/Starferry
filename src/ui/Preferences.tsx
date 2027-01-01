@@ -1,3 +1,4 @@
+import { VideoProbe } from './VideoProbe'
 import { Companion } from './Companion'
 import { PairDevices, RotateIdentity } from './PairDevices'
 import { CustomCode } from './CustomCode'
@@ -290,6 +291,7 @@ export function Preferences({
                 value={draft.mobileQuality}
                 onChange={(e) => change({ mobileQuality: e.target.value as Settings['mobileQuality'] })}
               >
+                <option value="smooth">跟手 · 720p 稳定时尝试 60 帧</option>
                 <option value="economy">流畅 · 720p 30 帧</option>
                 <option value="low">省流 · 540p 15 帧</option>
                 <option value="custom">使用默认画质</option>
@@ -754,6 +756,7 @@ export function Preferences({
             </Field>
             <Field label="原生输入组件">{info.inputSupported ? '可用' : '仅观看'}</Field>
             <Field label="系统声音采集">{info.audioSupported ? '可用' : '当前系统不支持'}</Field>
+            <VideoProbe />
             <Field label="可协商的视频编码">
               {[
                 ...new Set(

@@ -45,11 +45,32 @@ export const libraries = [
     name: 'Windows',
     cards: [
       [
+        'Starferry-Windows-x64-' + version + '.msi',
+        '星渡远程安装版',
+        'Windows x64 · MSI',
+        '首次双击安装，之后在「设置 → 设备与更新」确认更新。保留旧便携目录。此包尚无 Windows 发布者签名。',
+        '保存安装程序 MSI',
+      ],
+      [
         windows,
-        '星渡远程',
+        '星渡远程便携版',
         'Windows x64',
         '完整解压后打开“星渡远程.exe”。手机用流量连接时，从首页选“手机流量远控”。当前版本没有商业代码签名。',
         '保存完整版 ZIP',
+      ],
+      [
+        'Starferry-Upgrade-x64-to-' + version + '.exe',
+        '便携版 1.5.2 至 1.5.4 升级',
+        'Windows x64 · 仅限旧版完整目录',
+        '选择旧版的星渡远程.exe 和一个输出位置。工具在新文件夹生成完整新版并逐一校验，保留旧文件。请先核对校验值，升级工具未签名。',
+        '保存离线升级工具',
+      ],
+      [
+        'Starferry-Windows-x64-' + version + '.7z',
+        '完整高压缩包',
+        'Windows x64 · 7z',
+        '适合首次下载且已配备 7z 解压工具的电脑。与完整 ZIP 文件相同，含专网和两款安卓应用。',
+        '保存完整版 7z',
       ],
       [
         assist,
@@ -189,12 +210,12 @@ export async function libraryHTML(files, hasReport) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash(script, 'base64')}'; style-src 'sha256-${hash(css, 'base64')}'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>星渡远程 · 从这里开始</title><link rel="icon" href="${icon}"><style>${css}</style></head>
 <body><header><div class="logo"><img src="${icon}" width="37" height="37" alt="">星渡远程<small>v${esc(version)}</small></div><div>
-<a href="${handbook}">使用手册</a><a href="${hosting}">自托管说明</a>${hasReport ? '<a href="' + review + '">验证与迭代</a>' : ''}<a href="SHA256SUMS.txt">校验清单</a></div></header>
-<main><div class="hero"><div><small>离线发行包</small><h1>从一台电脑开始体验</h1><p>打开“星渡远程”文件夹，双击同名程序，点“体验桌面”。连接其他设备时，先在被控电脑上开启共享，收到请求后核对并授权。</p></div>${art}</div>
+<a href="${handbook}">使用手册</a><a href="iOS-首次使用.html">iOS 入门</a><a href="${hosting}">自托管说明</a>${hasReport ? '<a href="' + review + '">验证与迭代</a>' : ''}<a href="SHA256SUMS.txt">校验清单</a></div></header>
+<main><div class="hero"><div><small>离线发行包</small><h1>从一台电脑开始体验</h1><p>Windows 首次使用可选择 MSI 安装版，之后在设置中确认更新。安卓请按原渠道覆盖升级。使用 iPhone 或 iPad，请先阅读上方的 iOS 入门。</p></div>${art}</div>
 <nav aria-label="选择版本">${groups.map((group) => '<button type="button" data-page="' + group.id + '">' + group.name + '</button>').join('')}</nav>
 ${groups.map((group) => '<section data-panel="' + group.id + '" aria-label="' + group.name + '">' + (group.note ? '<p class="notes">' + group.note + '</p>' : '') + '<div class="grid">' + group.cards.map(card).join('') + '</div></section>').join('')}
-<aside><h3>校验手里的安装包</h3><p>选择一份 ZIP 或 APK，在本机比对本版的 SHA-256。文件不会上传。校验一致不能证明发布者身份，请从可信渠道获取文件和清单。</p>
-<div class="check"><label class="pick">选择文件<input id="file" type="file" accept=".zip,.apk"></label><progress max="1" value="0" aria-label="校验进度" hidden></progress><button id="stop" type="button" hidden>停止</button><span role="status" id="result">等待选择文件</span></div></aside></main>
+<aside><h3>校验手里的安装包</h3><p>选择一份发行包，在本机比对本版的 SHA-256。文件不会上传。校验一致不能证明发布者身份，请从可信渠道获取文件和清单。</p>
+<div class="check"><label class="pick">选择文件<input id="file" type="file" accept=".zip,.7z,.apk,.exe,.msi"></label><progress max="1" value="0" aria-label="校验进度" hidden></progress><button id="stop" type="button" hidden>停止</button><span role="status" id="result">等待选择文件</span></div></aside></main>
 <footer>星渡远程为独立项目，与网易账号和服务不互通。此页依赖同一发行目录里的文件，转交软件时请发送对应的完整包。</footer>
 <script>${script}</script></body></html>`
 }
@@ -225,6 +246,7 @@ export async function assemble(refresh = false) {
     assert.equal(sha256, manifest.get(file), 'Rebuild package before generating index for ' + file)
     files.set(file, { size: statSync(path).size, sha256 })
   }
+  manifest.set('iOS-首次使用.html', output('iOS-首次使用.html', readFileSync('ios/first-use.html')))
   manifest.set(startPage, output(startPage, await libraryHTML(files, manifest.has(review))))
   output(sums, [...manifest].map(([file, digest]) => digest + '  ' + file + '\n').join(''))
   console.log('Offline library ready. ' + files.size + ' packages.')

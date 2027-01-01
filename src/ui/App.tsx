@@ -1,14 +1,16 @@
 import { WebInbox } from './WebInbox'
+import { browserDialer } from '../client/browser-dial'
 import { avcEncodeSupport, avcDecodeSupport } from '../client/avc'
 import { connectHelp, type ConnectHelp } from '../client/connect-help'
 import { ConnectionHelp } from './ConnectionHelp'
-import { Pocket, pocketFavorite, changePocketProfile, type Favorite } from './Pocket'
+import { Pocket, pocketFavorite, rememberApproved, changePocketProfile, type Favorite } from './Pocket'
 import { inbox } from '../client/inbox'
 import {
   bundledRoute,
   pocket,
   pocketDialer,
   pocketListen,
+  pocketSoftwareDisplay,
   pocketView,
   pocketTV,
 } from '../client/pocket'
@@ -18,7 +20,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Clock3, LoaderCircle, LockKeyhole, ShieldCheck, Tv } from 'lucide-react'
 import {
   PROTOCOL,
-  profiles,
   SECRET,
   SHORT_CODE,
   duration,
@@ -35,6 +36,7 @@ import {
   defaults,
   isBrowserOrigin,
   parseDestination,
+  mobileSessionSettings,
   webPrefs,
   type Activity,
   type Destination,
@@ -45,7 +47,7 @@ import {
   type Settings,
 } from '../shared/config'
 import { ViewerLink, canHoldInvitation } from '../shared/link'
-import { enrollPhone, answerChallenge, forgetReturn } from '../client/travel'
+import { enrollPhone, answerChallenge, forgetReturn, hasSavedReturn } from '../client/travel'
 import { TravelList } from './Travel'
 import type { LaunchRequest } from '../shared/launch'
 import { bookSchema, findDevice, rememberDevice, type SessionDevice } from '../shared/book'
@@ -103,21 +105,31 @@ const browserConfig = (): LocalInfo => ({
   os: 'browser',
   locked: false,
   hasLock: false,
-  settings: { ...defaults(localName()), ...webPrefs(readLocal('web', {})) },
+  settings: {
+    ...defaults(localName()),
+    ...webPrefs(readLocal('web', pocket ? { mobileQuality: 'smooth' } : {})),
+  },
   share: emptyShare(),
   interfaces: [],
-  version: '1.5.0',
+  version: '1.5.5',
   inputSupported: false,
   audioSupported: true,
   stopKey: '',
 })
 export type Connect = (dest: Destination, mode: Intent) => void
-type Request = { dest: Destination; mode: Intent; name: string; returnId?: string }
+type Request = {
+  dest: Destination
+  mode: Intent
+  name: string
+  returnId?: string
+  saveComputer?: boolean
+}
 type PendingConnection = {
   phase: 'dialing' | 'waiting'
   until: number
   attempt?: number
   recovering?: boolean
+  previous?: boolean
 }
 export type DashboardProps = {
   troubleshooting?: ReactNode
@@ -320,20 +332,27 @@ function AskPin({
 function Waiting({ state, cancel }: { state: PendingConnection; cancel: () => void }) {
   const now = useNow()
   return (
-    <Modal title="发起连接" onClose={cancel}>
+    <Modal title="发起连接" onClose={cancel} plainBackdrop={pocket}>
       <div className="stack center-items">
         <span className="emblem">
           <LoaderCircle size={30} className="spin" />
         </span>
         <h3>
-          {state.recovering
-            ? '正在恢复原申请'
-            : state.phase === 'waiting'
-              ? '等待对方确认'
-              : '正在连接设备'}
+          {state.previous
+            ? '等待上次连接结束'
+            : state.recovering
+              ? '正在恢复原申请'
+              : state.phase === 'waiting'
+                ? '等待对方确认'
+                : '正在连接设备'}
         </h3>
         <p className="note">
-          {state.recovering ? (
+          {state.previous ? (
+            <>
+              <Clock3 size={15} /> 电脑还在检查上次连接，断开后会自动重新验证。剩余{' '}
+              {duration((state.until - now) / 1000)}。
+            </>
+          ) : state.recovering ? (
             <>
               <Clock3 size={15} /> 手机连接暂时中断。正在等待专网恢复，剩余{' '}
               {duration((state.until - now) / 1000)}。不会重新发送验证码。
@@ -396,7 +415,7 @@ export function App() {
   const disposePractice = useRef<(() => void) | undefined>(undefined)
   const socket = useRef<ViewerLink | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const lastDest = useRef<Destination | undefined>(undefined)
+  const lastDest = useRef<(Destination & { saveComputer?: boolean }) | undefined>(undefined)
   const listener = useRef<(e: OwnerEvent) => void>(() => {})
   const attempt = useRef(0)
   const notice = (text: string) => {
@@ -566,13 +585,11 @@ export function App() {
     // media on its authenticated socket instead of waiting for OS ICE.
     if (!host && pocket && session.mobile && session.stream && bundledRoute() !== 'system')
       session = { ...session, stream: 'prefer' }
-    if (session.mobile && session.mode !== 'files' && sessionSettings.mobileQuality !== 'custom') {
-      const quality =
-        sessionSettings.mobileQuality === 'low'
-          ? { ...profiles.economy, height: 540 as const, fps: 15, mbps: 1 }
-          : { ...profiles.economy }
-      sessionSettings = { ...sessionSettings, quality }
-    }
+    if (session.mobile && session.mode !== 'files')
+      sessionSettings = mobileSessionSettings(
+        sessionSettings,
+        !host && session.stream === 'prefer' && !pocketSoftwareDisplay(),
+      )
     if (!host && native && lastDest.current) {
       const { origin, fingerprint } = lastDest.current
       const identity = { origin, id: session.hostId, fingerprint }
@@ -589,12 +606,22 @@ export function App() {
         )
     }
     if (!host && pocket && lastDest.current && session.hostId === lastDest.current.id) {
-      const item = pocketFavorite(lastDest.current)
+      const item = lastDest.current.saveComputer
+        ? rememberApproved(lastDest.current, session.remoteName)
+        : pocketFavorite(lastDest.current)
+      if (lastDest.current.saveComputer && !item)
+        notice('未能保存电脑，请检查本机空间、收藏上限和设备指纹')
       setFavorite(item)
       sessionSettings = applyProfile(sessionSettings, item?.profile)
     }
+    const visit = !host && session.mobile && session.travel ? session.travel.id : undefined
+    const destination = visit ? lastDest.current : undefined
     lastDest.current = undefined
     const remote = new RemotePeer({
+      checkSavedReturn: visit && destination ? () => hasSavedReturn(visit, destination) : undefined,
+      inputCheck:
+        host && native && session.mobile ? (epoch) => native.inputCheck(id, epoch) : undefined,
+      screenTool: host && native && info.os === 'win32' ? native.screenTool : undefined,
       role,
       info: session,
       settings: sessionSettings,
@@ -641,6 +668,7 @@ export function App() {
         phase: 'waiting',
         until: Math.min(Date.now() + 60_000, event.until),
         recovering: event.recovering,
+        previous: event.previous,
       })
     if (event.type === 'end' && (!active || active.role === role)) end(event.message, false)
     if (!active || active.role !== role) return
@@ -751,7 +779,13 @@ export function App() {
       code: dest.pin,
       version: PROTOCOL,
     }
-    lastDest.current = { ...dest, pin: '' }
+    lastDest.current = {
+      id: dest.id,
+      origin: dest.origin,
+      fingerprint: dest.fingerprint,
+      pin: '',
+      saveComputer: !!(pocket && request.saveComputer && !request.returnId),
+    }
     try {
       if (native) {
         await native.dial(dest, packet)
@@ -766,11 +800,13 @@ export function App() {
         : dest.remember
           ? 'request'
           : 'none'
-      const dialPhone = pocket
-        ? pocketDialer(site, initialPair, until, (step) => {
-            if (nonce === attempt.current) setPending({ phase: 'dialing', until, attempt: step })
-          })
-        : undefined
+      const retrying = (step: number) => {
+        if (nonce === attempt.current) setPending({ phase: 'dialing', until, attempt: step })
+      }
+      const purpose = request.returnId && !packet.code && initialPair === 'none' ? 'return' : 'connect'
+      const dial = pocket
+        ? pocketDialer(site, initialPair, until, retrying, purpose)
+        : browserDialer(site.origin, until, retrying, purpose)
       const enrollment =
         !request.returnId && mode !== 'files' && !tv
           ? await enrollPhone(dest).catch(() => undefined)
@@ -784,21 +820,7 @@ export function App() {
       }
       socket.current = new ViewerLink(
         packet,
-        (link) => {
-          if (dialPhone) return dialPhone(link)
-          const s = new WebSocket('wss://' + location.host + '/v1/peer')
-          s.onopen = link.opened
-          s.onmessage = (e) => {
-            if (typeof e.data === 'string') link.message(e.data)
-          }
-          s.onclose = () => link.closed('连接已断开，请检查对方的共享状态')
-          return {
-            send: (text) => {
-              if (s.readyState === WebSocket.OPEN) s.send(text)
-            },
-            close: () => s.close(),
-          }
-        },
+        dial,
         (event) => {
           if (nonce !== attempt.current) return
           if (event.type === 'end' && event.revoked) void forgetReturn(event.revoked).catch(() => {})
@@ -807,7 +829,7 @@ export function App() {
         undefined,
         pocket ? site.origin : location.origin,
         request.returnId
-          ? { prove: (question) => answerChallenge(dest, question) }
+          ? { prove: (question, signal) => answerChallenge(dest, question, signal) }
           : enrollment
             ? { save: enrollment.save }
             : undefined,
@@ -873,7 +895,7 @@ export function App() {
     const status = () => pocketView('session', !!peer || !!pending)
     const off = pocketListen((event) => {
       if (event.type === 'route') {
-        if (!document.hidden) socket.current?.networkChanged()
+        if (!document.hidden) socket.current?.networkChanged(event.handover)
         return
       }
       if (event.type === 'notice') {

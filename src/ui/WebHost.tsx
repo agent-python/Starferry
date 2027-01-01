@@ -221,7 +221,7 @@ export function WebHost() {
     audioSupported: false,
     inputSupported: false,
     stopKey: '',
-    version: '1.5.0',
+    version: '1.5.5',
   }))
   useEffect(() => {
     const end = () => {

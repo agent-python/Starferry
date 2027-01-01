@@ -8,7 +8,10 @@ test('局域网邀请与手机专网走不同的连接排查，完全不回显�
   const lan = detect('https://192.168.1.34:5937')
   assert.match(lan!.steps.join(' '), /流量.*专网邀请/)
   assert.equal(lan?.title, '先核对连接地址')
-  for (const item of [detect('https://100.97.12.37:5937'), detect('https://mypc.example.ts.net:43826')]) {
+  for (const item of [
+    detect('https://100.97.12.37:5937'),
+    detect('https://mypc.example.ts.net:43826'),
+  ]) {
     assert.equal(item?.title, '还没有连通电脑专网')
     assert.ok(item?.steps.join(' ').includes('测试连接'))
     assert.doesNotMatch(JSON.stringify(item), /PRIVATE|100\.97|ts\.net/)
@@ -65,4 +68,22 @@ test('区分等待本机确认、视频协商、失联、加载专网、保存�
     'PRIVATE',
   ])
     assert.equal(connectHelp(text, ctx), undefined)
+})
+
+test('原手机的网络或存储暂不可用时，提示保留授权，旧会话、撤销、证书告警分开处理', () => {
+  const phone = { ...ctx, origin: 'https://100.66.33.1:43826' }
+  for (const problem of [
+    '暂时无法读取外出授权，请检查本机存储后重试',
+    '已停止后台验证，请回到星渡前台再连接',
+    '专网尚未恢复，请稍后使用原手机授权重新连接',
+    '外出连接超时，请检查两端专网后重新连接',
+  ]) {
+    const result = connectHelp(problem + ' SECRET', phone)
+    assert.ok(result)
+    assert.doesNotMatch(JSON.stringify(result), /SECRET|100\.66|重新扫码|在电脑旁重新授权/)
+    assert.match(result.steps.join(' '), /保留应用数据|请勿清除手机应用数据/)
+  }
+  assert.equal(connectHelp('上次连接仍在线，请先在原页面断开', phone)?.title, '上次连接尚未结束')
+  assert.equal(connectHelp('已撤销外出访问', phone)?.title, '请在电脑旁重新授权')
+  assert.equal(connectHelp('证书指纹不符，上次连接未结束', phone)?.title, '设备身份未通过核对')
 })

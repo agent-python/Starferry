@@ -1,6 +1,8 @@
 import type { ViewerWire, WireListener } from '../shared/link'
 
-/** An Android private-network route can disappear during Wi-Fi handover.
+export type DialPurpose = 'connect' | 'return'
+
+/** A phone's private-network route can disappear during Wi-Fi handover.
  * Retry only a failed transport before WSS opens. The Join and any pairing
  * data are owned by ViewerLink, never buffered or replayed here. */
 export function firstDial(
@@ -9,7 +11,12 @@ export function firstDial(
   until: number,
   canContinue: () => boolean,
   retrying: (attempt: number) => void,
+  purpose: DialPurpose = 'connect',
 ): ViewerWire {
+  // A VPN can report online several seconds before it can reach the host.
+  // Spread code-free return attempts over the existing deadline. Leave
+  // initial invitations and pairing on the shorter three-attempt schedule.
+  const delays = purpose === 'return' ? [800, 2100, 3600, 4500, 5000, 5000] : [800, 2100]
   let stopped = false,
     opened = false,
     generation = 0,
@@ -43,8 +50,8 @@ export function firstDial(
       clearTimeout(timer)
       wire?.close()
       wire = undefined
-      const wait = tries === 1 ? 800 : 2100
-      if (opened || tries >= 3 || Date.now() + wait + 600 >= until) {
+      const wait = delays[tries - 1]
+      if (opened || wait === undefined || Date.now() + wait + 600 >= until) {
         stopped = true
         sink.closed(reason)
         return
@@ -53,7 +60,7 @@ export function firstDial(
       timer = setTimeout(open, wait)
       retrying(tries + 1)
     }
-    // A silent native dial must not consume the whole UI deadline.
+    // A silent dial must not consume the whole UI deadline.
     timer = setTimeout(() => lost(timeout), Math.min(12500, left))
     let creating = true
     const handle = (fn: () => void) => {

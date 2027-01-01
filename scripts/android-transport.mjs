@@ -25,17 +25,23 @@ const options = { windowsHide: true, timeout: 30000, encoding: 'utf8' }
 mkdirSync('.scratch', { recursive: true })
 const out = makeScratch('android-check')
 const cp = [out, ...jars].join(delimiter)
+const displayCp = [cp, join(android, 'android-36.jar')].join(delimiter)
 const compiled = spawnSync(
   program('javac'),
   [
     ...compileArgs,
     '-cp',
-    cp,
+    displayCp,
     '-d',
     out,
     'android/src/SignalClient.java',
+    'android/src/DisplayRecovery.java',
+    'android/src/RendererCheck.java',
+    'android/check/DisplayCheck.java',
     'android/embedded/PrivateSocket.java',
     'android/src/Nearby.java',
+    'android/src/LanWake.java',
+    'android/check/LanWakeCheck.java',
     'android/src/PairChannel.java',
     'android/src/PairVault.java',
     'android/check/NearbyCheck.java',
@@ -45,6 +51,12 @@ const compiled = spawnSync(
   options,
 )
 if (compiled.status !== 0) throw Error(compiled.stderr || compiled.error?.message)
+const display = spawnSync(
+  program('java'),
+  ['-cp', displayCp, 'app.starferry.pocket.DisplayCheck'],
+  options,
+)
+assert.equal(display.stdout?.trim(), 'display checked', display.stderr)
 const args = [
   '-Dfile.encoding=UTF-8',
   '-Dstdout.encoding=UTF-8',
@@ -143,7 +155,7 @@ export async function findTestHost({ name, id, origin, fp }) {
     server.close()
   }
 }
-async function loopback(address, correct, channel = false) {
+async function loopback(address, correct, channel = false, closeCode = 0) {
   const tls = await identity(address)
   const server = createServer({ ...tls, minVersion: 'TLSv1.2' })
   server.listen(0, '127.0.0.1')
@@ -157,6 +169,7 @@ async function loopback(address, correct, channel = false) {
     assert.equal(req.headers.origin, channel ? 'https://100.96.40.11:43826' : origin)
     socket.once('message', (text) => {
       received = String(text)
+      if (closeCode) return socket.close(closeCode)
       socket.send('{"reply":"星渡已连接🌐"}')
     })
   })
@@ -179,7 +192,8 @@ async function loopback(address, correct, channel = false) {
     const result = await wire.finished
     assert.equal(result.code, 0, result.stderr)
     const allowed = correct && address === (channel ? '100.96.40.11' : '127.0.0.1')
-    assert.deepEqual(events, allowed ? ['open', 'data'] : ['fail'])
+    const expected = closeCode === 1008 ? 'fail' : closeCode ? 'closed' : 'data'
+    assert.deepEqual(events, allowed ? ['open', expected] : ['fail'])
     assert.equal(upgrades, allowed ? 1 : 0)
     assert.equal(received, allowed ? '{"type":"测试连接"}' : '')
   } finally {
@@ -201,6 +215,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   await loopback('100.96.40.11', false, true)
   await loopback('100.96.40.12', true, true)
   await loopback('100.96.40.11', true, true)
+  await loopback('100.96.40.11', true, true, 1008)
+  await loopback('100.96.40.11', true, true, 1012)
   await findTestHost({
     name: '书房电脑',
     id: '123456789',
@@ -216,8 +232,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     unicodeRoundtrip: true,
     isolatedJvmPairing: true,
     discoveryLoopback: true,
+    lanWakePacketAndSubnet: true,
+    realWakeDatagrams: 0,
     privateSocketRoundtrip: true,
     privateSocketPinAndAddressChecked: true,
+    privatePolicyRejectedAndRestartRetryable: true,
     deviceKeystore: false,
   }
   mkdirSync('test-results', { recursive: true })

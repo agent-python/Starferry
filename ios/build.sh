@@ -13,7 +13,8 @@ mkdir -p "$app"
 xcrun swift "$out/check.swift"
 sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
 xcrun --sdk iphoneos swiftc -swift-version 5 -sdk "$sdk" -target arm64-apple-ios16.0 -O -parse-as-library Starferry.swift -o "$app/Starferry"
-cp Info.plist Icon.png "$app/"
+cp Info.plist Icon.png first-use.html "$app/"
+test -s "$app/first-use.html"
 plutil -lint "$app/Info.plist"
 xcrun lipo "$app/Starferry" -verify_arch arm64
 mkdir -p ../build/ios

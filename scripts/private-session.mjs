@@ -35,6 +35,8 @@ run('javac', [
   'android/embedded/PrivateSocket.java',
   'android/embedded/PrivateRecords.java',
   'android/embedded/PrivateSession.java',
+  'android/src/RouteSample.java',
+  'android/check/RouteCheck.java',
   'android/check/PrivateCheck.java',
   'android/check/PrivateSessionCheck.java',
 ])

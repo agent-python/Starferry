@@ -2,9 +2,15 @@
 
 支持目标为 iOS / iPadOS 16 及以上真机。SwiftUI 提供连接入口，WKWebView 加载你自己部署的星渡网页主控。需要带配套网页、证书受系统信任的 HTTPS 服务。不能直接接入默认自签证书的局域网共享。请只打开你管理或信任的域名。邀请中的 fp 不会替代系统证书验证。
 
+## 第一次使用
+
+先看 [iPhone 与 iPad 首次使用教程](first-use.html)。下载这个独立的 HTML 文件后可以离线打开。应用内也可从「首次使用 → 查看图文步骤、续签与排错」进入。教程包含三种签名工具、手机系统确认、远程连接和出门前的检查表。
+
+建议先在电脑「设置 → 网络」填入能访问网页主控的 HTTPS 信令服务地址。回到首页选「自托管跨网 → 开启共享 → 复制邀请链接」，将完整邀请私下发送给自己。手机用 Safari 核对域名并试连，电脑端确认授权。试连成功后可按需安装 IPA。下载官网、默认自签证书局域网共享与安卓内置专网入口不可直接当作这个网页主控地址。
+
 ## 获取 IPA
 
-- 下载对应 GitHub Release 中的 Starferry-unsigned.ipa。发布 vX.Y.Z 时 Actions 自动构建，也可以在默认分支手动运行 Starferry iOS preview，输入已有 Release 标签。工作流按标签检出源码、设置版本号并附加 IPA、软件源、图标和校验清单，不覆盖同名文件。
+- 下载 GitHub Release 中的 [Starferry-unsigned.ipa](https://github.com/agent-python/Starferry/releases/download/v1.5.5/Starferry-unsigned.ipa)。发布 vX.Y.Z 时 GitHub Actions 会在 macOS 上自动编译、校验并上传未签名 IPA。构建不需要 Apple 账号或证书。安装前请阅读[首次使用教程](https://starferry.bruceai.cn/ios-guide.html)。
 - Mac 用户安装完整 Xcode 和 iPhoneOS SDK，在仓库根目录运行 bash ios/build.sh。脚本先运行邀请解析测试，再编译 arm64 并生成 build/ios/Starferry-unsigned.ipa。
 - 这是个人设备测试用的未签名包，需要下一步签名。不要将账号密码或邀请提交到仓库。
 
@@ -31,9 +37,9 @@
 
 ## 可选的软件源与到期检查
 
-GitHub Release 附件 source.json 的下载地址可用作该版本的软件源。它固定到该版本，升级时需更换软件源。本地 Mac 也可运行 `python3 ios/feed.py https://download.example.org/ios/` 生成自托管软件源。
+官方软件源为 https://starferry.bruceai.cn/source.json 。GitHub Release 中的 source.json 只指向对应标签。维护者可在 Actions 中手动输入已有的发行版标签重新运行构建，工作流不会覆盖已有同名附件。独立托管时可在本地 Mac 构建后运行 `python3 ios/feed.py https://download.example.org/ios/`，使用实际域名，不能包含账号、邀请或密钥。
 
-解压构建产物，把 Starferry-unsigned.ipa、Icon.png、source.json 放在同一个 HTTPS 目录。工作流不会自动上传到服务器。用 AltStore Classic 或 SideStore 的 Sources 添加该目录下的 source.json 地址，检查版本、下载和权限。Sideloadly 直接使用 IPA。发布新版前递增 Info.plist 的版本号和构建号。生成器只保留当前版本。软件源用于发现和下载版本，续签由安装工具独立完成。
+独立托管时请解压构建产物，把 Starferry-unsigned.ipa、Icon.png、source.json 放在同一个 HTTPS 目录。用 AltStore Classic 或 SideStore 的 Sources 添加该目录下的 source.json 地址，检查版本、下载和权限。Sideloadly 直接使用 IPA。发布新版前递增 Info.plist 的版本号和构建号。生成器只保留当前版本。软件源用于发现和下载版本，续签由安装工具独立完成。
 
 星渡回到前台时尝试读取本机描述文件的到期时间，剩余两天内在首页提示。此信息仅供参考，不验证签名，也不发送后台通知。刷新后重新打开星渡，与安装工具中的有效期对照。若系统格式不支持，请以安装工具为准。
 

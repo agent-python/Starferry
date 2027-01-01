@@ -1,7 +1,9 @@
 import type { Quality } from '../shared/protocol'
-import { AVC, avcEncoder, isAvcFrame } from './avc'
+import { AVC, avcEncoder, isAvcFrame, canPreferHardware } from './avc'
 import { EncoderStart, MotionRate, streamFrameLimit } from './motion-rate'
+import { CapturePacing } from './capture-pacing'
 import { PhotoEncoder } from './photo-encoder'
+import { pocketSoftwareDisplay } from './pocket'
 import type { Payload } from '../shared/stream'
 import { SLICE, type StreamMux } from './stream-channel'
 
@@ -123,10 +125,10 @@ type VideoOptions = {
 export class StreamVideo {
   private source?: HTMLVideoElement
   private canvas = document.createElement('canvas')
-  private ctx = this.canvas.getContext('2d', { alpha: false, desynchronized: true })!
+  private ctx: CanvasRenderingContext2D
   private output?: CanvasCaptureMediaStreamTrack
   private paintDirect = false
-  private frameLoop?: ReturnType<typeof setTimeout>
+  private pacing = new CapturePacing()
   private encoder?: VideoEncoder
   private startup?: EncoderStart
   private photo = new PhotoEncoder()
@@ -165,6 +167,16 @@ export class StreamVideo {
     return this.mode === 'avc' ? 'H264' : this.mode === 'vp8' ? 'VP8' : 'JPEG'
   }
   constructor(private opt: VideoOptions) {
+    // A software-only WebView cannot present a captured video track or
+    // an accelerated desynchronized canvas. Keep the normal path elsewhere.
+    this.preferHardware = !!opt.avc && canPreferHardware(opt.host)
+    this.paintDirect = !opt.host && pocketSoftwareDisplay()
+    this.ctx = this.canvas.getContext(
+      '2d',
+      this.paintDirect
+        ? { alpha: false, desynchronized: false, willReadFrequently: true }
+        : { alpha: false, desynchronized: true },
+    )!
     const available =
       opt.vp8 && (opt.host ? typeof VideoEncoder !== 'undefined' : typeof VideoDecoder !== 'undefined')
     this.mode = available ? (opt.avc ? 'avc' : 'vp8') : 'jpeg'
@@ -211,13 +223,30 @@ export class StreamVideo {
     this.bytesUntil = 0
     if (notify && !this.opt.host) this.opt.send('vp8')
   }
+  private preferHardware = false
   private encoderError(fast: boolean) {
+    if (this.mode === 'avc' && this.preferHardware) {
+      this.preferHardware = false
+      this.deleteEncoder()
+      this.key = true
+      this.bytesUntil = 0
+      return
+    }
     if (fast) {
       this.motion.disable()
       this.deleteEncoder()
       this.key = true
       this.bytesUntil = 0
     } else this.codecFailure()
+  }
+  private decoderError() {
+    if (this.mode === 'avc' && this.preferHardware) {
+      this.preferHardware = false
+      this.deleteDecoder()
+      this.refresh()
+      return
+    }
+    this.codecFailure()
   }
   private codecFailure() {
     if (this.mode === 'avc') this.downgradeAvc()
@@ -239,6 +268,7 @@ export class StreamVideo {
   }
   pause(on: boolean) {
     this.paused = on
+    this.pacing.reset()
     this.motion.reset()
     this.key = true
     // A newly selected screen or reconnected socket can advance the epoch
@@ -252,9 +282,12 @@ export class StreamVideo {
     this.deleteEncoder()
     this.deleteDecoder()
     if (!this.opt.host) this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    // Defer the next read. A screen change retires the prior source in
+    // this same turn, before an old frame can be sent in a new epoch.
+    else if (!on && this.source) this.pacing.watch(this.source, this.captureRate, () => this.pump())
   }
   setSource(track?: MediaStreamTrack) {
-    clearTimeout(this.frameLoop)
+    this.pacing.reset()
     this.motion.reset()
     this.version++
     this.photo.reset()
@@ -287,13 +320,12 @@ export class StreamVideo {
     const eligible = this.captureRate === 60 && caps.fps >= 30 && path.fps >= 30
     const fast = this.motion.allow(eligible && !this.paused, now, this.opt.mux.delivery.delay)
     const fps = fast ? 60 : Math.max(2, Math.min(this.compressed ? 30 : 12, q.fps, caps.fps, path.fps))
-    const minDelay = 1000 / fps
-    this.frameLoop = setTimeout(() => this.pump(), Math.max(7, Math.floor(minDelay)))
+    if (this.paused) return
+    this.pacing.watch(this.source, fps, () => this.pump())
     if (
-      this.paused ||
       this.busy ||
       this.startup?.hold(now) ||
-      now + 2 - this.lastFrame < minDelay ||
+      !this.pacing.eligible(now, fps) ||
       now < this.bytesUntil ||
       this.source.readyState < 2 ||
       !this.source.videoWidth
@@ -308,6 +340,7 @@ export class StreamVideo {
     }
     const seen = this.source.getVideoPlaybackQuality?.().totalVideoFrames
     if (seen && seen === this.sourceFrames && !this.key && now - this.lastFrame < 850) return
+    this.pacing.mark(now, fps)
     this.sourceFrames = seen || 0
     this.lastFrame = now
     const version = this.version
@@ -368,7 +401,10 @@ export class StreamVideo {
           this.profile = profile
           enc.configure(
             avc
-              ? avcEncoder(w, h, rate, fps)
+              ? {
+                  ...avcEncoder(w, h, rate, fps),
+                  hardwareAcceleration: this.preferHardware ? 'prefer-hardware' : 'no-preference',
+                }
               : {
                   codec: 'vp8',
                   width: w,
@@ -532,11 +568,15 @@ export class StreamVideo {
             }
           },
           error: () => {
-            if (dec === this.decoder) this.codecFailure()
+            if (dec === this.decoder) this.decoderError()
           },
         })
         this.decoder = dec
-        dec.configure({ codec: avc ? AVC : 'vp8', optimizeForLatency: true })
+        dec.configure({
+          codec: avc ? AVC : 'vp8',
+          optimizeForLatency: true,
+          hardwareAcceleration: avc && this.preferHardware ? 'prefer-hardware' : 'no-preference',
+        })
       }
       if (this.decoder.decodeQueueSize >= 5) {
         this.dropped++
@@ -553,7 +593,7 @@ export class StreamVideo {
         }),
       )
     } catch {
-      this.codecFailure()
+      this.decoderError()
     }
   }
   close() {
